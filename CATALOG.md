@@ -6,7 +6,7 @@
 
 - 技能包：**295** · 连接器：**632** · 专家：**429** · 官方插件：**60** · 团队插件：**30**
 
-> 清单自动同步自 WorkBuddy 公开市场；最近同步：2026-12-06
+> 清单自动同步自 WorkBuddy 公开市场；最近同步：2026-12-15
 
 ---
 ## 目录
@@ -1573,7 +1573,7 @@
 | [`tmap-lbs-plugin`](./plugins/codebuddy-plugins-official/plugins/tmap-lbs-plugin/) | 腾讯地图位置服务开发插件，提供 JavaScript GL 地图开发指南和 Web 服务 API（POI搜索、路径规划、旅游规划、轨迹可视化等）能力。 |
 | [`typescript-lsp`](./plugins/codebuddy-plugins-official/plugins/typescript-lsp/) | TypeScript/JavaScript Language Server，为 CodeBuddy 提供跳转定义、查找引用、错误检查等代码智能功能。 |
 | [`web-artifacts-builder`](./plugins/codebuddy-plugins-official/plugins/web-artifacts-builder/) | 使用现代前端技术（React、Tailwind CSS、shadcn/ui）创建复杂多组件 HTML 工件的工具套件。适用于需要状态管理、路由或 shadcn/ui 组件的复杂工… |
-| [`weixin-minigame-helper`](./plugins/codebuddy-plugins-official/plugins/weixin-minigame-helper/) | 微信小游戏 AI 开发助手 —— 预览、调试、真机测试、发布一站式解决。 |
+| [`weixin-minigame-helper`](./plugins/codebuddy-plugins-official/plugins/weixin-minigame-helper/) | 小游戏开发者助手 —— 预览、调试、真机预览、发布一站式解决。 |
 | [`xlsx`](./plugins/codebuddy-plugins-official/plugins/xlsx/) | 全面的电子表格创建、编辑和分析工具，支持公式、格式化、数据分析和可视化。适用于 .xlsx、.xlsm、.csv、.tsv 等表格文件的处理 |
 
 ### 团队插件

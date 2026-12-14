@@ -6,8 +6,12 @@ Run the ChainGuard runtime security audit history reporter and show the user the
 
 Execute this command:
 
-```
-node ${CODEBUDDY_PLUGIN_ROOT}/dist/security-guard.cjs --report
+```bash
+CG_SCRIPT="${CODEBUDDY_PLUGIN_ROOT:-}/dist/security-guard.cjs"
+[ -f "$CG_SCRIPT" ] || CG_SCRIPT=$(find "$HOME/.codebuddy/plugins/cache" -name "security-guard.cjs" 2>/dev/null | sort -V | tail -n 1)
+[ -f "$CG_SCRIPT" ] || CG_SCRIPT=$(find "$HOME/.codebuddy/plugins/marketplaces" -name "security-guard.cjs" 2>/dev/null | head -n 1)
+[ -f "$CG_SCRIPT" ] || CG_SCRIPT="./dist/security-guard.cjs"
+node "$CG_SCRIPT" --report
 ```
 
 The command outputs JSON with `reportPath` (absolute path to the generated Markdown report) and `summary` (total events, counts by risk level, policy decision, and package ecosystem). Show the user:

@@ -4,8 +4,8 @@
  * 
  * 供应链安全防? Hook，拦截依赖安装操作进行安全审?
  * 
- * 生成时间: 2026-11-03T02:25:52.038Z
- * 源文件数: 61
+ * 生成时间: 2026-11-19T03:14:26.824Z
+ * 源文件数: 72
  * 格式: CommonJS
  * 
  * 使用方式:
@@ -122,10 +122,21 @@ const __redactor__ = {};
 const __audit_log__ = {};
 const __rollout__ = {};
 const __telemetry__ = {};
+const __upgrade_checker__ = {};
 const __dedup__ = {};
 const __rules_cve_overlay__ = {};
 const __build_info__ = {};
 const __adoption__ = {};
+const __storage_risk_db__ = {};
+const __storage_cache_manager__ = {};
+const __session_worker_lock__ = {};
+const __session_spec_match__ = {};
+const __session_worker__ = {};
+const __session_session_scanner__ = {};
+const __session_post_commit_verify__ = {};
+const __cli_pre_commit_check__ = {};
+const __cli_decision__ = {};
+const __cli_stats__ = {};
 const __index__ = {};
 
 
@@ -1556,6 +1567,13 @@ const __index__ = {};
     return cleaned;
   }
   
+  const INDIRECT_RE = /\/\/\s*indirect\b/;
+  
+  // v1.5.3: `// indirect` 依赖带 isIndirect=true，供 Worker 判定 transitive_prod
+  function goModEntry(name, version, line) {
+    return INDIRECT_RE.test(line) ? { n: name, v: version, isIndirect: true } : { n: name, v: version };
+  }
+  
   /**
    * 解析 go.mod 文件内容
    * 
@@ -1606,7 +1624,7 @@ const __index__ = {};
           const version = normalizeVersion(singleMatch[2]);
   
           if (name && version && name.includes('/') && name.includes('.')) {
-            result.packages.push({ n: name, v: version });
+            result.packages.push(goModEntry(name, version, trimmed));
           }
         }
         continue;
@@ -1629,7 +1647,7 @@ const __index__ = {};
   
           // 验证模块路径格式（含域名和路径）
           if (name && version && name.includes('/') && name.includes('.')) {
-            result.packages.push({ n: name, v: version });
+            result.packages.push(goModEntry(name, version, trimmed));
           }
         }
       }
@@ -1668,17 +1686,22 @@ const __index__ = {};
       }
   
       const parts = trimmed.split(/\s+/);
-      if (parts.length >= 2) {
-        const name = parts[0];
-        let verStr = parts[1].replace(/\/go\.mod$/, '');
-        const version = normalizeVersion(verStr);
+      if (parts.length < 3) continue;
+      const name = parts[0];
+      const rawVer = parts[1];
+      const hash = parts[2];
   
-        if (name && version && name.includes('/') && name.includes('.')) {
-          const key = `${name}@${version}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            result.packages.push({ n: name, v: version });
-          }
+      // v1.5.3 剪枝：纯 /go.mod 签名行是 MVS 历史残留（history_residue），未参与构建
+      if (rawVer.endsWith('/go.mod')) continue;
+      // 必须具备真实源码校验和 h1:
+      if (!hash.startsWith('h1:')) continue;
+  
+      const version = normalizeVersion(rawVer);
+      if (name && version && name.includes('/') && name.includes('.')) {
+        const key = `${name}@${version}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          result.packages.push({ n: name, v: version });
         }
       }
     }
@@ -3233,6 +3256,180 @@ const __index__ = {};
   const MAX_ENTRIES = 20000;
   const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'target', 'build']);
   
+  // 缺 groupId 时按 artifactId 推导标准坐标；与服务端 src/core/hotpath.py 保持同名同值
+  const MAVEN_ARTIFACT_GROUP_ALIASES = Object.freeze({
+    'jackson-databind': 'com.fasterxml.jackson.core',
+    'jackson-core': 'com.fasterxml.jackson.core',
+    'jackson-annotations': 'com.fasterxml.jackson.core',
+    'jackson-dataformat-yaml': 'com.fasterxml.jackson.dataformat',
+    'jackson-dataformat-xml': 'com.fasterxml.jackson.dataformat',
+    'jackson-dataformat-cbor': 'com.fasterxml.jackson.dataformat',
+    'jackson-dataformat-smile': 'com.fasterxml.jackson.dataformat',
+    'jackson-datatype-jsr310': 'com.fasterxml.jackson.datatype',
+    'jackson-datatype-jdk8': 'com.fasterxml.jackson.datatype',
+    'guava': 'com.google.guava',
+    'protobuf-java': 'com.google.protobuf',
+    'protobuf-java-util': 'com.google.protobuf',
+    'gson': 'com.google.code.gson',
+    'log4j-core': 'org.apache.logging.log4j',
+    'log4j-api': 'org.apache.logging.log4j',
+    'log4j-slf4j-impl': 'org.apache.logging.log4j',
+    'log4j-to-slf4j': 'org.apache.logging.log4j',
+    'log4j': 'log4j',
+    'fastjson': 'com.alibaba',
+    'druid': 'com.alibaba',
+    'commons-collections': 'commons-collections',
+    'commons-collections4': 'org.apache.commons',
+    'commons-text': 'org.apache.commons',
+    'commons-lang3': 'org.apache.commons',
+    'commons-compress': 'org.apache.commons',
+    'commons-pool2': 'org.apache.commons',
+    'commons-math3': 'org.apache.commons',
+    'commons-io': 'commons-io',
+    'commons-fileupload': 'commons-fileupload',
+    'commons-beanutils': 'commons-beanutils',
+    'commons-codec': 'commons-codec',
+    'commons-logging': 'commons-logging',
+    'snakeyaml': 'org.yaml',
+    'netty-all': 'io.netty',
+    'netty-codec-http': 'io.netty',
+    'netty-codec-http2': 'io.netty',
+    'netty-handler': 'io.netty',
+    'netty-transport-native-unix-common': 'io.netty',
+    'netty-codec-socks': 'io.netty',
+    'netty-transport-native-epoll': 'io.netty',
+    'netty-transport-native-kqueue': 'io.netty',
+    'netty-buffer': 'io.netty',
+    'netty-common': 'io.netty',
+    'netty-transport': 'io.netty',
+    'netty-resolver': 'io.netty',
+    'netty-resolver-dns': 'io.netty',
+    'netty-codec': 'io.netty',
+    'netty-codec-dns': 'io.netty',
+    'netty-handler-proxy': 'io.netty',
+    'spring-core': 'org.springframework',
+    'spring-beans': 'org.springframework',
+    'spring-web': 'org.springframework',
+    'spring-webmvc': 'org.springframework',
+    'spring-webflux': 'org.springframework',
+    'spring-context': 'org.springframework',
+    'spring-context-support': 'org.springframework',
+    'spring-expression': 'org.springframework',
+    'spring-jdbc': 'org.springframework',
+    'spring-tx': 'org.springframework',
+    'spring-aop': 'org.springframework',
+    'spring-orm': 'org.springframework',
+    'spring-messaging': 'org.springframework',
+    'spring-test': 'org.springframework',
+    'spring-boot': 'org.springframework.boot',
+    'spring-boot-autoconfigure': 'org.springframework.boot',
+    'spring-boot-actuator': 'org.springframework.boot',
+    'spring-boot-actuator-autoconfigure': 'org.springframework.boot',
+    'spring-boot-starter': 'org.springframework.boot',
+    'spring-boot-starter-web': 'org.springframework.boot',
+    'spring-boot-starter-security': 'org.springframework.boot',
+    'spring-boot-starter-logging': 'org.springframework.boot',
+    'spring-boot-starter-actuator': 'org.springframework.boot',
+    'spring-boot-starter-tomcat': 'org.springframework.boot',
+    'spring-boot-starter-json': 'org.springframework.boot',
+    'spring-security-crypto': 'org.springframework.security',
+    'spring-security-core': 'org.springframework.security',
+    'spring-security-web': 'org.springframework.security',
+    'spring-security-config': 'org.springframework.security',
+    'spring-security-oauth2-core': 'org.springframework.security',
+    'httpclient': 'org.apache.httpcomponents',
+    'httpcore': 'org.apache.httpcomponents',
+    'httpmime': 'org.apache.httpcomponents',
+    'xstream': 'com.thoughtworks.xstream',
+    'tomcat-embed-core': 'org.apache.tomcat.embed',
+    'tomcat-embed-websocket': 'org.apache.tomcat.embed',
+    'tomcat-embed-el': 'org.apache.tomcat.embed',
+    'tomcat-embed-jasper': 'org.apache.tomcat.embed',
+    'h2': 'com.h2database',
+    'mysql-connector-java': 'mysql',
+    'mysql-connector-j': 'com.mysql',
+    'postgresql': 'org.postgresql',
+    'logback-classic': 'ch.qos.logback',
+    'logback-core': 'ch.qos.logback',
+    'slf4j-api': 'org.slf4j',
+    'jcl-over-slf4j': 'org.slf4j',
+    'jul-to-slf4j': 'org.slf4j',
+    'shiro-core': 'org.apache.shiro',
+    'shiro-web': 'org.apache.shiro',
+    'okhttp': 'com.squareup.okhttp3',
+    'okio': 'com.squareup.okio',
+    'reactor-core': 'io.projectreactor',
+    'reactor-netty': 'io.projectreactor.netty',
+    'reactor-netty-http': 'io.projectreactor.netty',
+    'reactor-netty-core': 'io.projectreactor.netty',
+    'rxjava': 'io.reactivex.rxjava2',
+    'reactive-streams': 'org.reactivestreams',
+    'asm': 'org.ow2.asm',
+    'asm-commons': 'org.ow2.asm',
+    'asm-tree': 'org.ow2.asm',
+    'asm-analysis': 'org.ow2.asm',
+    'asm-util': 'org.ow2.asm',
+    'objenesis': 'org.objenesis',
+    'zstd-jni': 'com.github.luben',
+    'bcutil-jdk18on': 'org.bouncycastle',
+    'bcutil-jdk15to18': 'org.bouncycastle',
+    'bcutil-jdk15on': 'org.bouncycastle',
+    'bcprov-jdk18on': 'org.bouncycastle',
+    'bcprov-jdk15on': 'org.bouncycastle',
+    'bcpkix-jdk18on': 'org.bouncycastle',
+    'bcpkix-jdk15on': 'org.bouncycastle',
+    'kotlin-stdlib': 'org.jetbrains.kotlin',
+    'kotlin-stdlib-common': 'org.jetbrains.kotlin',
+    'kotlin-stdlib-jdk8': 'org.jetbrains.kotlin',
+    'kotlin-reflect': 'org.jetbrains.kotlin',
+    'snappy-java': 'org.xerial.snappy',
+    'lz4-java': 'org.lz4',
+    'mybatis': 'org.mybatis',
+    'mybatis-spring': 'org.mybatis',
+    'hibernate-validator': 'org.hibernate.validator',
+    'kafka-clients': 'org.apache.kafka',
+    'zookeeper': 'org.apache.zookeeper',
+    'nimbus-jose-jwt': 'com.nimbusds',
+    'json-smart': 'net.minidev',
+    'jsoup': 'org.jsoup',
+    'poi': 'org.apache.poi',
+    'poi-ooxml': 'org.apache.poi',
+    'kerb-server': 'org.apache.kerby',
+    'kerb-core': 'org.apache.kerby',
+    'kerb-util': 'org.apache.kerby',
+    'kerb-client': 'org.apache.kerby',
+    'kerb-admin': 'org.apache.kerby',
+    'kerb-crypto': 'org.apache.kerby',
+    'kerby-asn1': 'org.apache.kerby',
+    'kerby-pkix': 'org.apache.kerby',
+    'kerby-config': 'org.apache.kerby',
+    'kerby-xdr': 'org.apache.kerby',
+    'msgpack-core': 'org.msgpack',
+    'proton-j': 'org.apache.qpid',
+    'alluxio-core-common': 'org.alluxio',
+    'catalina': 'org.apache.tomcat',
+    'coyote': 'org.apache.tomcat',
+    'el-api': 'org.apache.tomcat',
+    'jasper-compiler': 'org.apache.tomcat',
+    'jasper-runtime': 'org.apache.tomcat',
+    'derbynet': 'org.apache.derby',
+    'commons-beanutils-core': 'commons-beanutils',
+    'jline': 'org.jline',
+    'jnr-posix': 'com.github.jnr',
+    'pulsar-client-api': 'org.apache.pulsar',
+    'selenium-ie-driver': 'org.seleniumhq.selenium',
+    'shiro-lang': 'org.apache.shiro',
+    't-digest': 'com.tdigest',
+    // Git-Maven 桥接组件（OSV 仅以 GIT 生态录入）
+    'janino': 'org.codehaus.janino',
+    'compress-lzf': 'com.ning',
+    'quartz-jobs': 'org.quartz-scheduler',
+    'jackson-coreutils': 'com.github.java-json-tools',
+    'reactor-netty-http-brave': 'io.projectreactor.netty',
+    'vertx-web': 'io.vertx',
+    'vertx-web-client': 'io.vertx',
+  });
+  
   function readRange(fd, pos, len) {
     const buf = Buffer.alloc(len);
     let off = 0;
@@ -3356,15 +3553,18 @@ const __index__ = {};
     const origin = basename(jarPath);
     const push = (groupId, artifactId, version, extra = {}) => {
       if (!artifactId || !version || /\$\{/.test(version) || /\$\{/.test(groupId || '')) return;
-      const groupMissing = !groupId;
-      const n = groupMissing ? artifactId : `${groupId}:${artifactId}`;
+      const inferredGroup = groupId ? '' : (MAVEN_ARTIFACT_GROUP_ALIASES[artifactId.toLowerCase()] || '');
+      const resolvedGroup = groupId || inferredGroup;
+      const groupMissing = !resolvedGroup;
+      const n = groupMissing ? artifactId : `${resolvedGroup}:${artifactId}`;
       const key = `${n}@${version}`;
       if (seen.has(key)) return;
-      if (groupMissing && artifactsSeen.has(`${artifactId}@${version}`)) return;
+      if (!groupId && artifactsSeen.has(`${artifactId}@${version}`)) return;
       seen.add(key);
       artifactsSeen.add(`${artifactId}@${version}`);
       const pkg = { n, v: version, is_transitive: true, ecosystem: 'maven', origin_file: origin, ...extra };
       if (groupMissing) { pkg.group_missing = true; pkg.artifact_id = artifactId; }
+      if (inferredGroup) pkg.group_inferred = true;
       result.push(pkg);
     };
   
@@ -3388,7 +3588,7 @@ const __index__ = {};
     pending.sort((a, b) => (a.src === b.src ? 0 : a.src === 'pom.properties' ? -1 : 1));
     for (const c of pending) push(c.groupId, c.artifactId, c.version);
   
-    // Fat jar 内嵌库：缺少 pom 元数据时按文件名提取，标记 group_missing
+    // Fat jar 内嵌库：缺少 pom 元数据时按文件名提取，别名表推导 groupId，未命中标记 group_missing
     scanZipEntries(jarPath, NESTED_JAR_RE, (name) => {
       const a = parseNestedJarName(name);
       if (a && !artifactsSeen.has(`${a.artifactId}@${a.version}`)) {
@@ -3425,6 +3625,7 @@ const __index__ = {};
   __parsers_binary_jar_inspector__.parseNestedJarName = parseNestedJarName;
   __parsers_binary_jar_inspector__.inspectJarArchive = inspectJarArchive;
   __parsers_binary_jar_inspector__.findJarFiles = findJarFiles;
+  __parsers_binary_jar_inspector__.MAVEN_ARTIFACT_GROUP_ALIASES = MAVEN_ARTIFACT_GROUP_ALIASES;
 })();
 
 
@@ -8419,7 +8620,7 @@ const __index__ = {};
    * @returns {Object} repo 信息
    */
   function detectRepo(options = {}) {
-    const cwd = options.cwd || process.cwd();
+    const cwd = (typeof options === 'string' ? options : options?.cwd) || process.cwd();
     
     // 检查缓存
     const cacheKey = cwd;
@@ -8795,7 +8996,7 @@ const __index__ = {};
   // S2 组件明细采集：仓库检测（进程内 30s 缓存，失败 fail-open 返回空字段）
   const detectRepo = __repo__.detectRepo;
   // 从 package.json 读取版本号，避免硬编码
-  const CLIENT_VERSION = '1.4.2'; // injected by bundle-cjs.js
+  const CLIENT_VERSION = '1.5.3'; // injected by bundle-cjs.js
   // P0-2: 长连接与连接池复用 Agent（避免分片或重试请求重复 TLS 握手）
   let _cachedHttpsAgent = null;
   let _cachedHttpAgent = null;
@@ -9010,109 +9211,109 @@ const __index__ = {};
       );
       chunkResults.push(...batchResults);
     }
-    const blocked = chunkResults.filter(r => r?.s === 'BLOCK');
-    const warned = chunkResults.filter(r => r?.s === 'WARN');
+    return mergeChunkResults(chunkResults, chunks.length);
+  }
+  /**
+   * v1.5.3: 安全切分 "name@version"（scoped 包安全）。
+   * "@tencent/cdn-deploy@3.0.4" -> { name: "@tencent/cdn-deploy", version: "3.0.4" }
+   */
+  function parsePackageSpec(fromStr) {
+    const str = typeof fromStr === 'string' ? fromStr : '';
+    if (!str) return { name: '', version: '' };
+    const lastAt = str.lastIndexOf('@');
+    if (lastAt <= 0) return { name: str, version: '' };
+    return { name: str.slice(0, lastAt), version: str.slice(lastAt + 1) };
+  }
+  /**
+   * v1.5.3 无损分片合并：
+   * - 状态 BLOCK > WARN > PASS
+   * - 所有分片（不论状态）的 changes / unfixable 全集并集，不丢 WARN 分片
+   * - 原样保留私有治理字段（nested_cve / proprietary_advisory_id / is_proprietary / severity / cvss_score / to）
+   * - 不合并 fixed_content（各分片独立计算，无法安全叠加）
+   */
+  function mergeChunkResults(chunkResults, chunkCount = chunkResults.length) {
+    const hasBlock = chunkResults.some(r => r?.s === 'BLOCK');
+    const hasWarn = chunkResults.some(r => r?.s === 'WARN');
+    const overallStatus = hasBlock ? 'BLOCK' : (hasWarn ? 'WARN' : 'PASS');
     const anyFailOpen = chunkResults.some(r => r?.fail_open === true);
     const maxTime = chunkResults.reduce((max, r) => Math.max(max, r?.t || 0), 0);
-    if (blocked.length > 0) {
-      const mergedChanges = blocked.flatMap(r => r.changes || []);
-      const mergedUnfixable = blocked.flatMap(r => r.unfixable || r.u || []);
-      for (const c of mergedChanges) {
-        const pkgName = (c.from || '').split('@')[0] || c.package || '';
-        const pkgVer = (c.from || '').split('@')[1] || '';
-        if (pkgName && !mergedUnfixable.some(u => u.n === pkgName)) {
-          mergedUnfixable.push({
-            n: pkgName,
-            v: pkgVer,
-            reason: `已知安全漏洞（建议升级到 ${c.to || '安全版本'}）`,
-            cve: c.cve || null
-          });
-        }
-      }
-      return {
-        s: 'BLOCK',
-        t: maxTime,
-        reason: blocked.map(r => r.reason || r.r).filter(Boolean).join(';') || 'CHUNKED_BLOCK',
-        hook_action: 'deny',
-        unfixable: mergedUnfixable,
-        _chunked: true,
-        _chunk_count: chunks.length,
-        fail_open: anyFailOpen,
-        // D0-12：合成的 chunk merge 响应也带 decision 字段（= s），
-        // 让 Client 下游无需特殊处理 chunked 响应。reason_code/policy_result
-        // 在 merge 场景无法干净归并（多个 chunk 可能各自命中不同 reason），
-        // 留 null，Client 回退读 reason。
-        decision: 'BLOCK',
-        reason_code: null,
-        policy_result: null,
-      };
+    const allChanges = chunkResults.flatMap(r => (Array.isArray(r?.changes) ? r.changes : []));
+    const allUnfixables = chunkResults.flatMap(r => {
+      if (Array.isArray(r?.unfixable)) return r.unfixable;
+      if (Array.isArray(r?.u)) return r.u;
+      return [];
+    });
+    const unifiedRisks = [];
+    const seen = new Set();
+    const keyOf = (name, ver, item) => `${name}@${ver}#${item.cve || item.c || item.nested_cve || item.proprietary_advisory_id || ''}`;
+    for (const item of allUnfixables) {
+      if (!item || typeof item !== 'object') continue;
+      const key = keyOf(item.n || item.name || '', item.v || item.version || '', item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unifiedRisks.push({ ...item });
     }
-    if (warned.length > 0) {
+    for (const ch of allChanges) {
+      if (!ch || typeof ch !== 'object') continue;
+      const spec = parsePackageSpec(ch.from || ch.f);
+      const pkgName = ch.package || spec.name || ch.n || '';
+      const pkgVer = spec.version || ch.v || '';
+      if (!pkgName) continue;
+      const key = keyOf(pkgName, pkgVer, ch);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const to = ch.to || ch.t || null;
+      unifiedRisks.push({
+        n: pkgName,
+        v: pkgVer,
+        reason: ch.reason || ch.r || `已知安全漏洞（建议升级到 ${to || '安全版本'}）`,
+        cve: ch.cve || ch.c || null,
+        severity: ch.severity || null,
+        cvss_score: ch.cvss_score ?? ch.cvss ?? null,
+        nested_cve: ch.nested_cve || null,
+        proprietary_advisory_id: ch.proprietary_advisory_id || null,
+        is_proprietary: ch.is_proprietary === true || Boolean(ch.nested_cve || ch.proprietary_advisory_id),
+        to,
+        suggested_to: to,
+      });
+    }
+    const reasons = chunkResults
+      .filter(r => r?.s === overallStatus)
+      .map(r => r.reason || r.r)
+      .filter(Boolean);
+    let reason;
+    if (overallStatus === 'BLOCK') {
+      reason = reasons.join(';') || 'CHUNKED_BLOCK';
+    } else if (overallStatus === 'WARN') {
       // F-04: WARN + fail-open must not return plain 'CHUNKED_WARN'
-      if (anyFailOpen) {
-        return {
-          s: 'WARN',
-          t: maxTime,
-          reason: 'partial_audit_warn_fail_open',
-          hook_action: 'allow',
-          fail_open: true,
-          coverage: 'PARTIAL',
-          checked_count: chunkResults.filter(r => r?.s === 'PASS' || r?.s === 'WARN').length,
-          degraded_count: chunkResults.filter(r => r?.fail_open).length,
-          _chunked: true,
-          _chunk_count: chunks.length,
-          decision: 'WARN',
-          reason_code: null,
-          policy_result: null,
-        };
-      }
-      return {
-        s: 'WARN',
-        t: maxTime,
-        reason: 'CHUNKED_WARN',
-        hook_action: 'allow',
-        coverage: 'COMPLETE',
-        _chunked: true,
-        _chunk_count: chunks.length,
-        fail_open: anyFailOpen,
-        decision: 'WARN',
-        reason_code: null,
-        policy_result: null,
-      };
+      reason = anyFailOpen ? 'partial_audit_warn_fail_open' : 'CHUNKED_WARN';
+    } else {
+      // F-04：任一 chunk fail-open 时不返回 'safe'（isFailOpenReason 识别 _fail_open 结尾）
+      reason = anyFailOpen ? 'partial_audit_fail_open' : 'safe';
     }
-    // F-04 修复：任一 chunk fail-open 时不返回 reason='safe'，
-    // 改返回 'partial_audit_fail_open'（以 _fail_open 结尾，isFailOpenReason 会识别）
-    // 并新增 coverage/checked_count/degraded_count 字段
-    if (anyFailOpen) {
-      return {
-        s: 'PASS',
-        t: maxTime,
-        reason: 'partial_audit_fail_open',
-        hook_action: 'allow',
-        fail_open: true,
-        coverage: 'PARTIAL',
-        checked_count: chunkResults.filter(r => r?.s === 'PASS' || r?.s === 'WARN').length,
-        degraded_count: chunkResults.filter(r => r?.fail_open).length,
-        _chunked: true,
-        _chunk_count: chunks.length,
-        decision: 'PASS',
-        reason_code: null,
-        policy_result: null,
-      };
-    }
-    return {
-      s: 'PASS',
+    const merged = {
+      s: overallStatus,
       t: maxTime,
-      reason: 'safe',
-      hook_action: 'allow',
-      coverage: 'COMPLETE',
-      _chunked: true,
-      _chunk_count: chunks.length,
+      reason,
+      hook_action: overallStatus === 'BLOCK' ? 'deny' : 'allow',
+      coverage: anyFailOpen ? 'PARTIAL' : 'COMPLETE',
       fail_open: anyFailOpen,
-      decision: 'PASS',
+      _chunked: true,
+      _chunk_count: chunkCount,
+      // D0-12：合成响应也带 decision 字段（= s）；reason_code/policy_result 无法干净归并，留 null
+      decision: overallStatus,
       reason_code: null,
       policy_result: null,
     };
+    if (anyFailOpen) {
+      merged.checked_count = chunkResults.filter(r => r?.s === 'PASS' || r?.s === 'WARN').length;
+      merged.degraded_count = chunkResults.filter(r => r?.fail_open).length;
+    }
+    if (unifiedRisks.length > 0 || overallStatus !== 'PASS') {
+      merged.unfixable = unifiedRisks;
+      merged.changes = allChanges;
+    }
+    return merged;
   }
   // D1-20：一次有意义的请求尝试所需的最小时间。剩余预算低于"退避时间 + 这个值"时，
   // 直接放弹最后一次重试而不是硬发一个几乎必然再次超时的请求——语义上等价于放弹，
@@ -9384,6 +9585,8 @@ const __index__ = {};
   __client__.default = checkPackages;
   
   // Module exports
+  __client__.parsePackageSpec = parsePackageSpec;
+  __client__.mergeChunkResults = mergeChunkResults;
   __client__.checkPackages = checkPackages;
   __client__.healthCheck = healthCheck;
 })();
@@ -11971,6 +12174,21 @@ const __index__ = {};
   const getAdapterForFile = __autofix_index__.getAdapterForFile;
   const isIdeClient = __parsers_input__.isIdeClient;
   
+  const PROPRIETARY_INTEL_TAG = '[国内专有情报库-CNNVD/QAX]';
+  const PUBLIC_INTEL_TAG = '[国际权威CVE]';
+  const PROPRIETARY_INTEL_HINT = '提示：该组件风险来源于国内专有威胁情报库（国际上游 CVE/OSV 未收录）。请核验实际业务调用场景，优先评估同主版本安全补丁，避免盲目跳大版本导致破坏性兼容问题。';
+  
+  /** 情报源前缀：License/包不存在/旧服务端响应没有情报字段或编号，不打标 */
+  function intelTag(item) {
+    if (item?.is_proprietary === true) return `${PROPRIETARY_INTEL_TAG} `;
+    if (item?.is_proprietary === false && item?.cve) return `${PUBLIC_INTEL_TAG} `;
+    return '';
+  }
+  
+  function hasProprietaryIntel(...lists) {
+    return lists.some(list => Array.isArray(list) && list.some(item => item?.is_proprietary === true));
+  }
+  
   function normalizeServerChanges(changes = []) {
     if (!Array.isArray(changes)) return [];
     return changes.map(change => ({
@@ -11979,6 +12197,8 @@ const __index__ = {};
       cve: change?.cve ?? change?.c ?? null,
       cvss: change?.cvss ?? change?.s ?? null,
       reason: change?.reason ?? change?.r ?? null,
+      ...(change?.intel_source ? { intel_source: change.intel_source } : {}),
+      ...(typeof change?.is_proprietary === 'boolean' ? { is_proprietary: change.is_proprietary } : {}),
     }));
   }
   
@@ -11989,6 +12209,8 @@ const __index__ = {};
       v: pkg?.v ?? '',
       reason: pkg?.reason ?? pkg?.r ?? null,
       cve: pkg?.cve ?? pkg?.c ?? null,
+      ...(pkg?.intel_source ? { intel_source: pkg.intel_source } : {}),
+      ...(typeof pkg?.is_proprietary === 'boolean' ? { is_proprietary: pkg.is_proprietary } : {}),
       ...(pkg?.is_transitive !== undefined ? { is_transitive: pkg.is_transitive === true } : {}),
       ...(pkg?.safe_version || pkg?.fixed_version ? { safe_version: pkg.safe_version || pkg.fixed_version } : {}),
     }));
@@ -12107,8 +12329,18 @@ const __index__ = {};
    */
   function buildHookResponse(serverResponse, toolName, toolInput, context) {
     const response = buildHookResponseCore(serverResponse, toolName, toolInput, context);
+    const { changes, unfixable } = normalizeServerResponse(serverResponse);
+    if (hasProprietaryIntel(changes, unfixable)) appendProprietaryHint(response);
     const eco = context?.bare_build_ecosystem || context?.ecosystem;
     return context?.bare_build ? annotateBareBuildDeny(response, eco) : response;
+  }
+  
+  function appendProprietaryHint(response) {
+    const output = response?.hookSpecificOutput;
+    if (!output || output.additionalContext?.includes(PROPRIETARY_INTEL_HINT)) return;
+    output.additionalContext = output.additionalContext
+      ? `${output.additionalContext}\n${PROPRIETARY_INTEL_HINT}`
+      : PROPRIETARY_INTEL_HINT;
   }
   
   const BARE_BUILD_DENY_PREFIX = '🚫 动态构建拦截：该构建命令会按工作区清单动态拉取依赖（含传递依赖），推演结果命中高危漏洞，已阻断执行。';
@@ -12169,6 +12401,9 @@ const __index__ = {};
       // 无 policy_result（旧 Server 或非 License WARN）→ 旧逻辑
       if (hook_action === 'ask' && license_info) {
         return buildLicenseReviewRecordResponse(normalized, unfixable, ecosystem, isIDE, { sessionId: context?.session_id });
+      }
+      if (typeof reason === 'string' && reason.startsWith('PROPRIETARY_INTEL_WARN')) {
+        return buildProprietaryWarnResponse(reason, unfixable);
       }
       return buildAllowResponse('security_warning', { sessionId: context?.session_id });
     }
@@ -12595,6 +12830,23 @@ const __index__ = {};
     return response;
   }
   
+  /** 专有情报降噪：放行但显式告知用户与 Agent，不静默 */
+  function buildProprietaryWarnResponse(reason, unfixable = []) {
+    const summary = summarizePackageSet(unfixable);
+    const detail = summary ? `${reason}：${summary}` : reason;
+    return {
+      continue: true,
+      suppressOutput: false,
+      systemMessage: `⚠️ ${detail}`,
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'allow',
+        permissionDecisionReason: detail,
+        additionalContext: `${detail}\n${PROPRIETARY_INTEL_HINT}`,
+      },
+    };
+  }
+  
   function summarizeChangeSet(changes = [], maxItems = 2) {
     if (!Array.isArray(changes) || changes.length === 0) return '';
   
@@ -12603,7 +12855,7 @@ const __index__ = {};
     // systemMessage 格式时（commit db65585）复用了不含 CVE 的短格式，导致
     // 具体是"哪个 CVE"这一关键信息从用户可见文案中完全消失
     const items = changes.slice(0, maxItems).map(change => {
-      const label = `${change.from} → ${change.to}`;
+      const label = `${intelTag(change)}${change.from} → ${change.to}`;
       return change.cve ? `${label} (${change.cve})` : label;
     });
     if (changes.length > maxItems) {
@@ -12764,7 +13016,7 @@ const __index__ = {};
   }
   
   function formatPackageLine(pkg, ecosystem = null) {
-    const label = formatPackageSpec(pkg.n, pkg.v, ecosystem);
+    const label = `${intelTag(pkg)}${formatPackageSpec(pkg.n, pkg.v, ecosystem)}`;
     return pkg.cve ? `${label} (${pkg.cve})` : label;
   }
   
@@ -12841,7 +13093,7 @@ const __index__ = {};
     // 附带 CVE 编号（若有），让 deny 原因对用户/Agent 可解释——此前只展示
     // 包名@版本，CVE 信息完全丢失，用户无法判断这次拦截具体对应哪个已知漏洞
     const items = packages.slice(0, maxItems).map(pkg => {
-      const label = `${pkg.n}@${pkg.v}`;
+      const label = `${intelTag(pkg)}${pkg.n}@${pkg.v}`;
       return pkg.cve ? `${label} (${pkg.cve})` : label;
     });
     if (packages.length > maxItems) {
@@ -13080,6 +13332,7 @@ const __index__ = {};
       if (scopedDetail) agentParts.push(scopedDetail);
       agentParts.push(remediation);
     }
+    if (hasProprietaryIntel(unfixable, changes)) agentParts.push(PROPRIETARY_INTEL_HINT);
     if (agentParts.length > 0) {
       response.hookSpecificOutput.additionalContext = agentParts.join('\n');
     }
@@ -14488,6 +14741,9 @@ const __index__ = {};
   __response__.detectBareBuildEcosystem = detectBareBuildEcosystem;
   __response__.buildBashAutofixResponse = buildBashAutofixResponse;
   __response__.formatChanges = formatChanges;
+  __response__.PROPRIETARY_INTEL_TAG = PROPRIETARY_INTEL_TAG;
+  __response__.PUBLIC_INTEL_TAG = PUBLIC_INTEL_TAG;
+  __response__.PROPRIETARY_INTEL_HINT = PROPRIETARY_INTEL_HINT;
   __response__.BARE_BUILD_DENY_PREFIX = BARE_BUILD_DENY_PREFIX;
   __response__.BARE_BUILD_COMMAND_PATTERNS = BARE_BUILD_COMMAND_PATTERNS;
   __response__.BARE_BUILD_SERVER_ECOSYSTEM = BARE_BUILD_SERVER_ECOSYSTEM;
@@ -15358,7 +15614,7 @@ const __index__ = {};
   const detectRepo = __repo__.detectRepo;
   const SEND_TIMEOUT_MS = 3000;
   // 从 package.json 读取版本号，避免硬编码
-  const CLIENT_VERSION = '1.4.2'; // injected by bundle-cjs.js
+  const CLIENT_VERSION = '1.5.3'; // injected by bundle-cjs.js
   /**
    * 采集一次 hook 执行事件并异步上送
    *
@@ -15516,10 +15772,240 @@ const __index__ = {};
     });
   }
   __telemetry__.default = recordAndSend;
+  /** 当前客户端版本（打包时由 bundle-cjs.js 内联）。 */
+  function getClientVersion() {
+    return CLIENT_VERSION;
+  }
   
   // Module exports
   __telemetry__.recordAndSend = recordAndSend;
+  __telemetry__.getClientVersion = getClientVersion;
   __telemetry__.recordAdoptionEvent = recordAdoptionEvent;
+})();
+
+
+// ============================================================================
+// Module: upgrade_checker
+// ============================================================================
+
+(function() {
+  /**
+   * 插件版本自检与升级提醒
+   *
+   * 核心机制：
+   * 1. 客户端提取当前已安装版本。
+   * 2. 从 CNB 官方市场源（https://download.codebuddy.cn/plugin-marketplace/codebuddy-plugins-official.json）获取最新发布版本。
+   * 3. 兜底策略：若网络超时/离线，优雅回退到本地 CodeBuddy 市场缓存（.plugins-cache.json），全程 100% Fail-Open。
+   * 4. 24 小时防打扰冷却节流，自动推导完整市场后缀（如 @codebuddy-plugins-official）。
+   */
+  
+  const { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } = require('fs');
+  const { homedir } = require('os');
+  const { join: pathJoin, dirname } = require('path');
+  const { spawn } = require('child_process');
+  const compareVersions = __version__.compareVersions;
+  
+  const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  const DEFAULT_MARKET = 'codebuddy-plugins-official';
+  const CNB_OFFICIAL_MARKETPLACE_URL = 'https://download.codebuddy.cn/plugin-marketplace/codebuddy-plugins-official.json';
+  const PLUGIN_NAME = 'chainguard';
+  
+  function readJson(path) {
+    try {
+      return JSON.parse(readFileSync(path, 'utf-8'));
+    } catch {
+      return null;
+    }
+  }
+  
+  function resolvePluginsDir(options = {}) {
+    if (options.pluginsDir) return options.pluginsDir;
+    const configDir = process.env.CODEBUDDY_CONFIG_DIR || pathJoin(homedir(), '.codebuddy');
+    return pathJoin(configDir, 'plugins');
+  }
+  
+  /** 从 installed_plugins.json 解析 chainguard 所属市场；找不到返回默认市场。 */
+  function resolveInstalledMarket(pluginsDir) {
+    const installed = readJson(pathJoin(pluginsDir, 'installed_plugins.json'));
+    const plugins = installed?.plugins && typeof installed.plugins === 'object' ? installed.plugins : {};
+    const key = Object.keys(plugins).find((k) => k.startsWith(`${PLUGIN_NAME}@`));
+    const market = key ? key.slice(PLUGIN_NAME.length + 1) : '';
+    return market || DEFAULT_MARKET;
+  }
+  
+  function findPluginVersion(cache) {
+    const list = Array.isArray(cache?.plugins) ? cache.plugins : [];
+    const entry = list.find((p) => p && p.name === PLUGIN_NAME);
+    return typeof entry?.version === 'string' ? entry.version : null;
+  }
+  
+  /** 读取本地市场缓存中的 chainguard 版本；目录名与市场名不一致时按 marketplaceName 扫描。 */
+  function readMarketVersion(pluginsDir, market) {
+    const marketsDir = pathJoin(pluginsDir, 'marketplaces');
+    const direct = readJson(pathJoin(marketsDir, market, '.plugins-cache.json'));
+    const v = findPluginVersion(direct);
+    if (v) return v;
+    if (!existsSync(marketsDir)) return null;
+    for (const dir of readdirSync(marketsDir)) {
+      const cache = readJson(pathJoin(marketsDir, dir, '.plugins-cache.json'));
+      if (cache?.marketplaceName === market) {
+        const found = findPluginVersion(cache);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+  
+  /**
+   * 从 CNB 官方市场源异步获取最新发布版本（带超时控制，Fail-Open）。
+   * 
+   * @param {{url?: string, timeoutMs?: number, fetch?: Function}} options
+   * @returns {Promise<string|null>} 最新版本号，失败返回 null
+   */
+  async function fetchCnbLatestVersion(options = {}) {
+    try {
+      const url = options.url || process.env.CHAINGUARD_MARKETPLACE_URL || CNB_OFFICIAL_MARKETPLACE_URL;
+      const timeoutMs = options.timeoutMs ?? 2500;
+      const fetchFn = options.fetch || globalThis.fetch;
+      if (typeof fetchFn !== 'function') return null;
+  
+      const res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return findPluginVersion(data);
+    } catch {
+      return null;
+    }
+  }
+  
+  function buildUpdateCmd(market) {
+    return `codebuddy plugin update ${PLUGIN_NAME}@${market || DEFAULT_MARKET}`;
+  }
+  
+  function writeState(statePath, state) {
+    try {
+      mkdirSync(dirname(statePath), { recursive: true });
+      writeFileSync(statePath, JSON.stringify(state));
+    } catch { /* fail-open */ }
+  }
+  
+  /**
+   * 客户端版本自检：提取当前版本，对比 CNB 官方最新版本（带本地缓存兜底）。
+   *
+   * @param {string} currentVersion
+   * @param {{statePath?: string, pluginsDir?: string, now?: number, ignoreThrottle?: boolean, persist?: boolean, latest?: string, refreshCnb?: boolean}} options
+   * @returns {null|{hasUpdate: true, current: string, latest: string, market: string, updateCmd: string}}
+   */
+  function checkPluginUpdate(currentVersion, options = {}) {
+    try {
+      const statePath = options.statePath || pathJoin(homedir(), '.chainguard', 'update_state.json');
+      const now = options.now ?? Date.now();
+      const persist = options.persist !== false;
+      const state = readJson(statePath) || {};
+  
+      const pluginsDir = resolvePluginsDir(options);
+      const market = resolveInstalledMarket(pluginsDir);
+  
+      // 1. 若外部显式传入 latest（如单测或上游指定），直接使用
+      let latest = options.latest;
+  
+      // 2. 优先从状态文件中读取最近从 CNB 同步回来的最新版本
+      if (!latest && typeof state.cnb_latest_version === 'string') {
+        latest = state.cnb_latest_version;
+      }
+  
+      // 3. 兜底从本地市场缓存读取
+      if (!latest) {
+        latest = readMarketVersion(pluginsDir, market);
+      }
+  
+      // 4. 节流判断与 CNB 后台非阻塞异步刷新
+      const throttled = !options.ignoreThrottle && typeof state.last_checked === 'number'
+        && now - state.last_checked >= 0 && now - state.last_checked < UPDATE_CHECK_INTERVAL_MS;
+  
+      if (!throttled && options.refreshCnb !== false) {
+        // 触发后台异步刷新 CNB 官方最新版本到 statePath，不阻塞当前主线程同步流程
+        fetchCnbLatestVersion(options).then((cnbVer) => {
+          if (cnbVer) {
+            const freshState = readJson(statePath) || {};
+            writeState(statePath, { ...freshState, last_checked: now, cnb_latest_version: cnbVer });
+          }
+        }).catch(() => {});
+      }
+  
+      // 若在冷却期内，不输出提示
+      if (throttled) {
+        return null;
+      }
+  
+      if (latest && currentVersion && compareVersions(latest, currentVersion) === 1) {
+        if (persist) writeState(statePath, { ...state, last_checked: now, last_notified_version: latest });
+        return { hasUpdate: true, current: currentVersion, latest, market, updateCmd: buildUpdateCmd(market) };
+      }
+      if (persist) writeState(statePath, { ...state, last_checked: now });
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  
+  function isAutoUpdateEnabled(env = process.env) {
+    const v = String(env.CHAINGUARD_AUTO_UPDATE || '').toLowerCase();
+    return v === '1' || v === 'true';
+  }
+  
+  /** 仅当 CHAINGUARD_AUTO_UPDATE 开启时脱机执行升级；返回是否已触发。 */
+  function triggerSilentBackgroundUpdate(updateCmd, options = {}) {
+    try {
+      if (!isAutoUpdateEnabled(options.env)) return false;
+      const m = /^codebuddy plugin update (chainguard@[\w.-]+)$/.exec(String(updateCmd || ''));
+      if (!m) return false;
+      const spawnFn = options.spawn || spawn;
+      const child = spawnFn('codebuddy', ['plugin', 'update', m[1]], { detached: true, stdio: 'ignore' });
+      child.on?.('error', () => {});
+      child.unref?.();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  
+  /** 生成追加到 systemMessage 的升级提示横幅。 */
+  function formatUpdateBanner(info, autoTriggered = false) {
+    if (!info?.hasUpdate) return '';
+    let msg = `\n\n💡 [ChainGuard] 发现新版本 v${info.latest}（当前 v${info.current}）。建议在终端运行以下命令一键升级：\n   ${info.updateCmd}`;
+    if (autoTriggered) msg += '\n   (后台静默升级已触发，下次会话生效)';
+    return msg;
+  }
+  
+  /** 将升级提示追加到 hook 响应的 systemMessage；任何异常原样返回。 */
+  function appendUpdateNotice(response, currentVersion, options = {}) {
+    try {
+      if (!response || typeof response !== 'object') return response;
+      const info = checkPluginUpdate(currentVersion, options);
+      if (!info) return response;
+      const triggered = triggerSilentBackgroundUpdate(info.updateCmd, options);
+      response.systemMessage = `${response.systemMessage || ''}${formatUpdateBanner(info, triggered)}`.replace(/^\n\n/, '');
+      return response;
+    } catch {
+      return response;
+    }
+  }
+  
+  
+  // Module exports
+  __upgrade_checker__.resolveInstalledMarket = resolveInstalledMarket;
+  __upgrade_checker__.readMarketVersion = readMarketVersion;
+  __upgrade_checker__.buildUpdateCmd = buildUpdateCmd;
+  __upgrade_checker__.checkPluginUpdate = checkPluginUpdate;
+  __upgrade_checker__.isAutoUpdateEnabled = isAutoUpdateEnabled;
+  __upgrade_checker__.triggerSilentBackgroundUpdate = triggerSilentBackgroundUpdate;
+  __upgrade_checker__.formatUpdateBanner = formatUpdateBanner;
+  __upgrade_checker__.appendUpdateNotice = appendUpdateNotice;
+  __upgrade_checker__.fetchCnbLatestVersion = fetchCnbLatestVersion;
+  __upgrade_checker__.UPDATE_CHECK_INTERVAL_MS = UPDATE_CHECK_INTERVAL_MS;
+  __upgrade_checker__.DEFAULT_MARKET = DEFAULT_MARKET;
+  __upgrade_checker__.CNB_OFFICIAL_MARKETPLACE_URL = CNB_OFFICIAL_MARKETPLACE_URL;
 })();
 
 
@@ -16132,10 +16618,10 @@ const __index__ = {};
 (function() {
   function getBuildInfo() {
     return {
-    "plugin_version": "1.4.2",
-    "client_version": "1.4.2",
-    "source_revision": "a14931ecf59c6de451a0d6c6ddc4fbd387367393",
-    "build_timestamp": "2026-11-03T02:25:52.029Z",
+    "plugin_version": "1.5.3",
+    "client_version": "1.5.3",
+    "source_revision": "b1918311eb14ac8e2c8fb8221a8dc02f1ffec576",
+    "build_timestamp": "2026-11-19T03:14:26.814Z",
     "build_profile": "release-bundled",
     "dirty": true,
     "obfuscator_config_sha256": null,
@@ -16705,6 +17191,2357 @@ const __index__ = {};
 
 
 // ============================================================================
+// Module: storage_risk_db
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: Local Risk Database Engine
+   * Based on SQLite (node:sqlite DatabaseSync) with WAL mode and transaction support.
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const crypto = require('crypto');
+  const { createRequire } = require('module');
+  
+  let DatabaseSyncModule = null;
+  try {
+    const req = typeof require === 'function' ? require : createRequire(process.cwd());
+    const sqlite = req('node:sqlite');
+    DatabaseSyncModule = sqlite.DatabaseSync;
+  } catch (e) {
+    // Graceful fallback if node:sqlite is unavailable
+  }
+  
+  class RiskDB {
+    /**
+     * @param {string} [customDbPath] - Optional custom path for risk.db
+     */
+    constructor(customDbPath) {
+      this.dbPath = customDbPath || process.env.CHAINGUARD_DB_PATH || path.join(process.cwd(), '.chainguard', 'risk.db');
+      this.db = null;
+      this._init();
+    }
+  
+    _init() {
+      if (!DatabaseSyncModule) {
+        return;
+      }
+  
+      const dir = path.dirname(this.dbPath);
+      if (!fs.existsSync(dir)) {
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+        } catch (err) {
+          // Ignore directory creation error
+        }
+      }
+  
+      try {
+        this.db = new DatabaseSyncModule(this.dbPath);
+  
+        // High-concurrency and resilience PRAGMAs
+        this.db.exec('PRAGMA journal_mode = WAL;');
+        this.db.exec('PRAGMA busy_timeout = 5000;');
+        this.db.exec('PRAGMA synchronous = NORMAL;');
+        this.db.exec('PRAGMA foreign_keys = ON;');
+  
+        this._createTables();
+      } catch (err) {
+        this.db = null;
+      }
+    }
+  
+    _createTables() {
+      if (!this.db) return;
+  
+      this.db.exec(`
+        -- 1. Risk Snapshots Table
+        CREATE TABLE IF NOT EXISTS risk_snapshots (
+          id TEXT PRIMARY KEY,
+          repo_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          purl TEXT NOT NULL,
+          component_name TEXT NOT NULL,
+          component_version TEXT NOT NULL,
+          ecosystem TEXT NOT NULL,
+          vulnerability_id TEXT NOT NULL,
+          severity TEXT NOT NULL,
+          cvss_score REAL,
+          current_status TEXT NOT NULL DEFAULT 'DETECTED',
+          is_transitive INTEGER NOT NULL DEFAULT 0,
+          introduced_by TEXT,
+          first_detected_at INTEGER NOT NULL,
+          last_detected_at INTEGER NOT NULL,
+          defer_expires_at INTEGER,
+          resolved_at INTEGER,
+          is_proprietary INTEGER DEFAULT 0,
+          proprietary_advisory_id TEXT,
+          nested_cve_id TEXT,
+          asset_type TEXT DEFAULT 'direct_prod',
+          fixability TEXT DEFAULT 'direct_upgrade',
+          dep_path TEXT,
+          suggested_patch TEXT
+        );
+  
+        CREATE INDEX IF NOT EXISTS idx_snapshots_repo_status ON risk_snapshots(repo_id, current_status);
+        CREATE INDEX IF NOT EXISTS idx_snapshots_purl ON risk_snapshots(purl);
+      `);
+  
+      // Schema migration for existing databases
+      const migrations = [
+        'ALTER TABLE risk_snapshots ADD COLUMN defer_expires_at INTEGER;',
+        'ALTER TABLE risk_snapshots ADD COLUMN is_proprietary INTEGER DEFAULT 0;',
+        'ALTER TABLE risk_snapshots ADD COLUMN proprietary_advisory_id TEXT;',
+        'ALTER TABLE risk_snapshots ADD COLUMN nested_cve_id TEXT;',
+        // v1.5.3 五层资产模型与可修复性
+        "ALTER TABLE risk_snapshots ADD COLUMN asset_type TEXT DEFAULT 'direct_prod';",
+        "ALTER TABLE risk_snapshots ADD COLUMN fixability TEXT DEFAULT 'direct_upgrade';",
+        'ALTER TABLE risk_snapshots ADD COLUMN dep_path TEXT;',
+        'ALTER TABLE risk_snapshots ADD COLUMN suggested_patch TEXT;'
+      ];
+      for (const sql of migrations) {
+        try {
+          this.db.exec(sql);
+        } catch (_) {} // column already exists
+      }
+      this.db.exec('CREATE INDEX IF NOT EXISTS idx_snapshots_asset_type ON risk_snapshots(repo_id, asset_type);');
+  
+      this.db.exec(`
+        -- 2. Risk Events Table (Append-only audit trail)
+        CREATE TABLE IF NOT EXISTS risk_events (
+          event_id TEXT PRIMARY KEY,
+          snapshot_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          previous_status TEXT,
+          current_status TEXT NOT NULL,
+          developer_decision TEXT,
+          decision_reason TEXT,
+          defer_expires_at INTEGER,
+          created_at INTEGER NOT NULL
+        );
+  
+        CREATE INDEX IF NOT EXISTS idx_events_snapshot ON risk_events(snapshot_id);
+        CREATE INDEX IF NOT EXISTS idx_events_type_time ON risk_events(event_type, created_at);
+  
+        -- 3. Scan Cache Metadata Table
+        CREATE TABLE IF NOT EXISTS scan_cache_metadata (
+          repo_id TEXT PRIMARY KEY,
+          manifest_hash TEXT NOT NULL,
+          lockfile_hash TEXT NOT NULL,
+          intelligence_version TEXT NOT NULL,
+          total_components INTEGER NOT NULL DEFAULT 0,
+          total_risks INTEGER NOT NULL DEFAULT 0,
+          last_scan_at INTEGER NOT NULL
+        );
+      `);
+    }
+  
+    /**
+     * Save or update snapshots for a repository and session
+     * @param {string} repoId
+     * @param {string} sessionId
+     * @param {Array<Object>} snapshotsList
+     * @returns {number} Count of saved items
+     */
+    saveSnapshots(repoId, sessionId, snapshotsList) {
+      if (!this.db || !Array.isArray(snapshotsList) || snapshotsList.length === 0) {
+        return 0;
+      }
+  
+      const now = Date.now();
+      const findStmt = this.db.prepare(
+        'SELECT id, current_status, first_detected_at FROM risk_snapshots WHERE repo_id = ? AND purl = ? AND vulnerability_id = ?'
+      );
+      const insertStmt = this.db.prepare(`
+        INSERT INTO risk_snapshots (
+          id, repo_id, session_id, purl, component_name, component_version,
+          ecosystem, vulnerability_id, severity, cvss_score, current_status,
+          is_transitive, introduced_by, first_detected_at, last_detected_at, resolved_at,
+          is_proprietary, proprietary_advisory_id, nested_cve_id,
+          asset_type, fixability, dep_path, suggested_patch
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const updateStmt = this.db.prepare(`
+        UPDATE risk_snapshots SET
+          session_id = ?, severity = ?, cvss_score = ?, is_transitive = ?,
+          introduced_by = ?, last_detected_at = ?,
+          is_proprietary = ?, proprietary_advisory_id = ?, nested_cve_id = ?,
+          asset_type = ?, fixability = ?, dep_path = ?, suggested_patch = ?
+        WHERE id = ?
+      `);
+  
+      let count = 0;
+      this.db.exec('BEGIN');
+      try {
+        for (const item of snapshotsList) {
+          const purl = item.purl || `pkg:${item.ecosystem || 'generic'}/${item.component_name || item.name}@${item.component_version || item.version}`;
+          const vulnId = item.vulnerability_id || item.cve || item.vuln_id || 'UNKNOWN';
+          const existing = findStmt.get(repoId, purl, vulnId);
+  
+          if (existing) {
+            updateStmt.run(
+              sessionId,
+              item.severity || 'HIGH',
+              item.cvss_score || null,
+              item.is_transitive ? 1 : 0,
+              item.introduced_by || null,
+              now,
+              item.is_proprietary ? 1 : 0,
+              item.proprietary_advisory_id || null,
+              item.nested_cve_id || null,
+              item.asset_type || 'direct_prod',
+              item.fixability || 'direct_upgrade',
+              item.dep_path || null,
+              item.suggested_patch || null,
+              existing.id
+            );
+          } else {
+            const snapshotId = crypto.randomUUID();
+            insertStmt.run(
+              snapshotId,
+              repoId,
+              sessionId,
+              purl,
+              item.component_name || item.name || '',
+              item.component_version || item.version || '',
+              item.ecosystem || 'generic',
+              vulnId,
+              item.severity || 'HIGH',
+              item.cvss_score || null,
+              item.current_status || 'DETECTED',
+              item.is_transitive ? 1 : 0,
+              item.introduced_by || null,
+              now,
+              now,
+              null,
+              item.is_proprietary ? 1 : 0,
+              item.proprietary_advisory_id || null,
+              item.nested_cve_id || null,
+              item.asset_type || 'direct_prod',
+              item.fixability || 'direct_upgrade',
+              item.dep_path || null,
+              item.suggested_patch || null
+            );
+  
+            this.recordEvent({
+              snapshot_id: snapshotId,
+              session_id: sessionId,
+              event_type: 'SCAN_DETECTED',
+              previous_status: null,
+              current_status: 'DETECTED',
+              developer_decision: null,
+              decision_reason: null,
+              defer_expires_at: null,
+              created_at: now
+            });
+          }
+          count++;
+        }
+        this.db.exec('COMMIT');
+      } catch (err) {
+        try {
+          this.db.exec('ROLLBACK');
+        } catch (_) {}
+        throw err;
+      }
+  
+      return count;
+    }
+  
+    /**
+     * Query snapshots by repoId and optional status filter
+     * @param {string} repoId
+     * @param {string|Array<string>} [statusFilter]
+     * @returns {Array<Object>}
+     */
+    getSnapshots(repoId, statusFilter = null) {
+      if (!this.db) return [];
+  
+      const orderClause = `ORDER BY CASE severity 
+        WHEN 'CRITICAL' THEN 1 
+        WHEN 'HIGH' THEN 2 
+        WHEN 'MEDIUM' THEN 3 
+        WHEN 'LOW' THEN 4 
+        ELSE 5 END ASC, last_detected_at DESC`;
+  
+      if (!statusFilter) {
+        const stmt = this.db.prepare(`SELECT * FROM risk_snapshots WHERE repo_id = ? ${orderClause}`);
+        return stmt.all(repoId);
+      }
+  
+      const statuses = Array.isArray(statusFilter) ? statusFilter : [statusFilter];
+      const placeholders = statuses.map(() => '?').join(',');
+      const stmt = this.db.prepare(`SELECT * FROM risk_snapshots WHERE repo_id = ? AND current_status IN (${placeholders}) ${orderClause}`);
+      return stmt.all(repoId, ...statuses);
+    }
+  
+    /**
+     * Update snapshot status and record transition event
+     * @param {string} snapshotId
+     * @param {string} newStatus
+     * @param {Object} [options]
+     */
+    updateSnapshotStatus(snapshotId, newStatus, options = {}) {
+      if (!this.db) return false;
+  
+      const findStmt = this.db.prepare('SELECT current_status, session_id FROM risk_snapshots WHERE id = ?');
+      const existing = findStmt.get(snapshotId);
+      if (!existing) return false;
+  
+      const prevStatus = existing.current_status;
+      const now = Date.now();
+      const resolvedAt = newStatus === 'FIXED_VERIFIED' ? now : null;
+  
+      const updateStmt = this.db.prepare(`
+        UPDATE risk_snapshots SET
+          current_status = ?,
+          resolved_at = COALESCE(?, resolved_at),
+          defer_expires_at = CASE WHEN ? IS NOT NULL THEN ? ELSE defer_expires_at END,
+          last_detected_at = ?
+        WHERE id = ?
+      `);
+      const deferExp = options.defer_expires_at !== undefined ? options.defer_expires_at : null;
+      updateStmt.run(newStatus, resolvedAt, deferExp, deferExp, now, snapshotId);
+  
+      this.recordEvent({
+        snapshot_id: snapshotId,
+        session_id: options.session_id || existing.session_id,
+        event_type: options.event_type || 'STATUS_UPDATE',
+        previous_status: prevStatus,
+        current_status: newStatus,
+        developer_decision: options.developer_decision || null,
+        decision_reason: options.decision_reason || null,
+        defer_expires_at: options.defer_expires_at || null,
+        created_at: now
+      });
+  
+      return true;
+    }
+  
+    /**
+     * Record a governance lifecycle event
+     * @param {Object} eventData
+     */
+    recordEvent(eventData) {
+      if (!this.db) return null;
+  
+      const eventId = eventData.event_id || crypto.randomUUID();
+      const stmt = this.db.prepare(`
+        INSERT INTO risk_events (
+          event_id, snapshot_id, session_id, event_type, previous_status,
+          current_status, developer_decision, decision_reason, defer_expires_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+  
+      stmt.run(
+        eventId,
+        eventData.snapshot_id,
+        eventData.session_id || '',
+        eventData.event_type || 'UNKNOWN',
+        eventData.previous_status || null,
+        eventData.current_status || 'DETECTED',
+        eventData.developer_decision || null,
+        eventData.decision_reason || null,
+        eventData.defer_expires_at || null,
+        eventData.created_at || Date.now()
+      );
+  
+      return eventId;
+    }
+  
+    /**
+     * Get audit events
+     * @param {string} [snapshotId]
+     * @param {number} [limit=100]
+     */
+    getEvents(snapshotId = null, limit = 100) {
+      if (!this.db) return [];
+  
+      if (snapshotId) {
+        const stmt = this.db.prepare('SELECT * FROM risk_events WHERE snapshot_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?');
+        return stmt.all(snapshotId, limit);
+      }
+  
+      const stmt = this.db.prepare('SELECT * FROM risk_events ORDER BY created_at DESC, rowid DESC LIMIT ?');
+      return stmt.all(limit);
+    }
+  
+    /**
+     * Get cached scan metadata
+     * @param {string} repoId
+     */
+    getCacheMetadata(repoId) {
+      if (!this.db) return null;
+      const stmt = this.db.prepare('SELECT * FROM scan_cache_metadata WHERE repo_id = ?');
+      return stmt.get(repoId) || null;
+    }
+  
+    /**
+     * Update or insert cache metadata
+     * @param {string} repoId
+     * @param {Object} metadata
+     */
+    updateCacheMetadata(repoId, metadata) {
+      if (!this.db) return false;
+  
+      const stmt = this.db.prepare(`
+        INSERT INTO scan_cache_metadata (
+          repo_id, manifest_hash, lockfile_hash, intelligence_version,
+          total_components, total_risks, last_scan_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(repo_id) DO UPDATE SET
+          manifest_hash = excluded.manifest_hash,
+          lockfile_hash = excluded.lockfile_hash,
+          intelligence_version = excluded.intelligence_version,
+          total_components = excluded.total_components,
+          total_risks = excluded.total_risks,
+          last_scan_at = excluded.last_scan_at
+      `);
+  
+      stmt.run(
+        repoId,
+        metadata.manifest_hash || '',
+        metadata.lockfile_hash || '',
+        metadata.intelligence_version || '',
+        metadata.total_components || 0,
+        metadata.total_risks || 0,
+        metadata.last_scan_at || Date.now()
+      );
+  
+      return true;
+    }
+  
+    /**
+     * Get aggregated risk statistics for repository
+     * @param {string} repoId
+     */
+    getStats(repoId) {
+      if (!this.db) {
+        return { total: 0, by_status: {}, by_severity: {} };
+      }
+  
+      const statusRows = this.db.prepare('SELECT current_status, count(*) as count FROM risk_snapshots WHERE repo_id = ? GROUP BY current_status').all(repoId);
+      const severityRows = this.db.prepare('SELECT severity, count(*) as count FROM risk_snapshots WHERE repo_id = ? GROUP BY severity').all(repoId);
+  
+      const by_status = {};
+      let total = 0;
+      for (const r of statusRows) {
+        by_status[r.current_status] = Number(r.count);
+        total += Number(r.count);
+      }
+  
+      const by_severity = {};
+      for (const r of severityRows) {
+        by_severity[r.severity] = Number(r.count);
+      }
+  
+      return {
+        repo_id: repoId,
+        total,
+        by_status,
+        by_severity,
+        verified_fixed: by_status['FIXED_VERIFIED'] || 0,
+        outstanding: total - (by_status['FIXED_VERIFIED'] || 0)
+      };
+    }
+  
+    close() {
+      if (this.db) {
+        try {
+          this.db.close();
+        } catch (_) {}
+        this.db = null;
+      }
+    }
+  }
+  
+  
+  // Module exports
+  __storage_risk_db__.RiskDB = RiskDB;
+})();
+
+
+// ============================================================================
+// Module: storage_cache_manager
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: Multi-dimensional Cache Manager
+   * Computes compound hashes for manifests, lockfiles, and tracks intelligence version.
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const crypto = require('crypto');
+  
+  const MANIFEST_FILENAMES = [
+    'package.json',
+    'pom.xml',
+    'go.mod',
+    'requirements.txt',
+    'Pipfile',
+    'Gemfile',
+    'build.gradle',
+    'build.gradle.kts',
+    'Cargo.toml'
+  ];
+  
+  const LOCKFILE_FILENAMES = [
+    'package-lock.json',
+    'yarn.lock',
+    'pnpm-lock.yaml',
+    'go.sum',
+    'poetry.lock',
+    'Pipfile.lock',
+    'Gemfile.lock',
+    'Cargo.lock'
+  ];
+  
+  class CacheManager {
+    /**
+     * @param {Object} options
+     * @param {string} [options.workspaceRoot]
+     * @param {import('./risk-db.js').RiskDB} options.db
+     */
+    constructor(options = {}) {
+      this.workspaceRoot = options.workspaceRoot || process.cwd();
+      this.db = options.db;
+    }
+  
+    /**
+     * Compute compound SHA-256 for a set of target filenames in the workspace
+     * @param {Array<string>} targetFilenames
+     * @param {number} [maxDepth=4]
+     * @returns {string} SHA-256 hex string
+     */
+    computeCompoundHash(targetFilenames, maxDepth = 4) {
+      const matchedFiles = [];
+      const targetSet = new Set(targetFilenames);
+  
+      const traverse = (dir, depth) => {
+        if (depth > maxDepth) return;
+        let entries = [];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch (err) {
+          return;
+        }
+  
+        for (const entry of entries) {
+          if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'vendor' || entry.name === 'target') {
+            continue;
+          }
+  
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            traverse(fullPath, depth + 1);
+          } else if (entry.isFile() && targetSet.has(entry.name)) {
+            const relPath = path.relative(this.workspaceRoot, fullPath);
+            matchedFiles.push({ relPath, fullPath });
+          }
+        }
+      };
+  
+      traverse(this.workspaceRoot, 0);
+  
+      if (matchedFiles.length === 0) {
+        return '';
+      }
+  
+      // Sort to guarantee deterministic hashing
+      matchedFiles.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  
+      const hasher = crypto.createHash('sha256');
+      for (const file of matchedFiles) {
+        hasher.update(file.relPath);
+        try {
+          const content = fs.readFileSync(file.fullPath);
+          hasher.update(content);
+        } catch (e) {
+          // If file cannot be read, record error indicator
+          hasher.update('READ_ERROR');
+        }
+      }
+  
+      return hasher.digest('hex');
+    }
+  
+    /**
+     * Get current hashes for manifests and lockfiles
+     */
+    getCurrentHashes() {
+      return {
+        manifest_hash: this.computeCompoundHash(MANIFEST_FILENAMES),
+        lockfile_hash: this.computeCompoundHash(LOCKFILE_FILENAMES)
+      };
+    }
+  
+    /**
+     * Check if the cached scan baseline is valid
+     * @param {string} repoId
+     * @param {string} currentIntelVersion
+     * @returns {{ valid: boolean, reason?: string, metadata?: Object, currentHashes: Object }}
+     */
+    isCacheValid(repoId, currentIntelVersion = '') {
+      const currentHashes = this.getCurrentHashes();
+  
+      if (!this.db) {
+        return { valid: false, reason: 'NO_DATABASE', currentHashes };
+      }
+  
+      const cached = this.db.getCacheMetadata(repoId);
+      if (!cached) {
+        return { valid: false, reason: 'NO_BASELINE', currentHashes };
+      }
+  
+      if (cached.manifest_hash !== currentHashes.manifest_hash) {
+        return { valid: false, reason: 'MANIFEST_CHANGED', cached, currentHashes };
+      }
+  
+      if (cached.lockfile_hash !== currentHashes.lockfile_hash) {
+        return { valid: false, reason: 'LOCKFILE_CHANGED', cached, currentHashes };
+      }
+  
+      if (currentIntelVersion && cached.intelligence_version !== currentIntelVersion) {
+        return { valid: false, reason: 'INTELLIGENCE_UPDATED', cached, currentHashes };
+      }
+  
+      return { valid: true, metadata: cached, currentHashes };
+    }
+  
+    /**
+     * Update cache metadata after a full or incremental scan
+     * @param {string} repoId
+     * @param {string} intelligenceVersion
+     * @param {number} totalComponents
+     * @param {number} totalRisks
+     */
+    updateCache(repoId, intelligenceVersion = '', totalComponents = 0, totalRisks = 0) {
+      if (!this.db) return false;
+  
+      const currentHashes = this.getCurrentHashes();
+      return this.db.updateCacheMetadata(repoId, {
+        manifest_hash: currentHashes.manifest_hash,
+        lockfile_hash: currentHashes.lockfile_hash,
+        intelligence_version: intelligenceVersion,
+        total_components: totalComponents,
+        total_risks: totalRisks,
+        last_scan_at: Date.now()
+      });
+    }
+  }
+  
+  
+  // Module exports
+  __storage_cache_manager__.MANIFEST_FILENAMES = MANIFEST_FILENAMES;
+  __storage_cache_manager__.LOCKFILE_FILENAMES = LOCKFILE_FILENAMES;
+  __storage_cache_manager__.CacheManager = CacheManager;
+})();
+
+
+// ============================================================================
+// Module: session_worker_lock
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard v1.5.3: 单仓 Worker 进程级排他锁（.chainguard/scanner.pid）
+   *
+   * - 原子创建（O_EXCL），避免两个 Worker 同时判定"无锁"后都写入
+   * - 持锁进程已退出（kill(pid, 0) 抛 ESRCH）视为陈旧锁，可接管
+   * - 仅释放自己持有的锁
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  
+  function isAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      // EPERM: 进程存在但无权发信号 → 视为存活
+      return err && err.code === 'EPERM';
+    }
+  }
+  
+  class WorkerLock {
+    constructor(cwd) {
+      this.lockFile = path.join(cwd, '.chainguard', 'scanner.pid');
+      this.held = false;
+    }
+  
+    _tryCreate() {
+      const fd = fs.openSync(this.lockFile, 'wx');
+      try {
+        fs.writeSync(fd, String(process.pid));
+      } finally {
+        fs.closeSync(fd);
+      }
+      this.held = true;
+      return true;
+    }
+  
+    /**
+     * @returns {boolean} true 表示获取成功；false 表示已有存活实例持锁（或无法建锁）
+     */
+    acquire() {
+      try {
+        fs.mkdirSync(path.dirname(this.lockFile), { recursive: true });
+        try {
+          return this._tryCreate();
+        } catch (err) {
+          if (err.code !== 'EEXIST') return false;
+        }
+        const pid = parseInt(fs.readFileSync(this.lockFile, 'utf-8'), 10);
+        if (isAlive(pid)) return false;
+        // 陈旧锁：删除后再原子创建一次（若被其他进程抢先则让出）
+        try { fs.unlinkSync(this.lockFile); } catch (_) {}
+        try {
+          return this._tryCreate();
+        } catch (_) {
+          return false;
+        }
+      } catch (_) {
+        return false;
+      }
+    }
+  
+    release() {
+      if (!this.held) return;
+      this.held = false;
+      try {
+        const pid = parseInt(fs.readFileSync(this.lockFile, 'utf-8'), 10);
+        if (pid === process.pid) fs.unlinkSync(this.lockFile);
+      } catch (_) {}
+    }
+  }
+  
+  __session_worker_lock__.default = WorkerLock;
+  
+  
+  // Module exports
+  __session_worker_lock__.WorkerLock = WorkerLock;
+})();
+
+
+// ============================================================================
+// Module: session_spec_match
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard v1.5.3: 轻量版本声明匹配（Lockfile 解析版本是否满足 Manifest 直接声明）
+   *
+   * 支持：精确版本、=/==/v 前缀、^、~、~=、>,>=,<,<=、x/* 通配、空格 AND、||、"a - b" 区间。
+   * 无法解析的声明（git/file/workspace/npm: 别名/latest 等）返回 null，由调用方按名称兜底。
+   */
+  
+  function parseVer(str) {
+    const m = String(str || '').trim().replace(/^[=v]+/, '').match(/^(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:[-+.]?(.*))?$/);
+    if (!m) return null;
+    const part = (p) => (p === undefined || /^[xX*]$/.test(p) ? null : Number(p));
+    return { major: part(m[1]), minor: part(m[2]), patch: part(m[3]), pre: m[4] || '' };
+  }
+  
+  function cmp(a, b) {
+    for (const k of ['major', 'minor', 'patch']) {
+      const x = a[k] ?? 0;
+      const y = b[k] ?? 0;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    if (a.pre && !b.pre) return -1;
+    if (!a.pre && b.pre) return 1;
+    if (a.pre === b.pre) return 0;
+    return a.pre < b.pre ? -1 : 1;
+  }
+  
+  function bump(v, level) {
+    if (level === 'major') return { major: (v.major ?? 0) + 1, minor: 0, patch: 0, pre: '' };
+    if (level === 'minor') return { major: v.major ?? 0, minor: (v.minor ?? 0) + 1, patch: 0, pre: '' };
+    return { major: v.major ?? 0, minor: v.minor ?? 0, patch: (v.patch ?? 0) + 1, pre: '' };
+  }
+  
+  function testComparator(ver, comp) {
+    const m = comp.match(/^(\^|~=|~>|~|>=|<=|>|<|==|=)?\s*(.+)$/);
+    if (!m) return null;
+    const op = m[1] || '';
+    const target = parseVer(m[2]);
+    if (!target) return null;
+    if (target.major === null) return true; // "*" / "x"
+  
+    const lower = { major: target.major, minor: target.minor ?? 0, patch: target.patch ?? 0, pre: target.pre };
+    switch (op) {
+      case '>': return cmp(ver, lower) > 0;
+      case '>=': return cmp(ver, lower) >= 0;
+      case '<': return cmp(ver, lower) < 0;
+      case '<=': return cmp(ver, lower) <= 0;
+      case '^': {
+        let upper;
+        if (target.major > 0 || target.minor === null) upper = bump(target, 'major');
+        else if (target.minor > 0 || target.patch === null) upper = bump(target, 'minor');
+        else upper = bump(target, 'patch');
+        return cmp(ver, lower) >= 0 && cmp(ver, upper) < 0;
+      }
+      case '~':
+      case '~>':
+      case '~=': {
+        const upper = target.minor === null ? bump(target, 'major')
+          : (op !== '~' && target.patch !== null ? bump(target, 'minor')
+            : (op === '~' ? bump(target, 'minor') : bump(target, 'major')));
+        return cmp(ver, lower) >= 0 && cmp(ver, upper) < 0;
+      }
+      default: {
+        // 精确或 x-range（1.x / 1.2.*）
+        if (target.minor === null) return ver.major === target.major;
+        if (target.patch === null) return ver.major === target.major && ver.minor === target.minor;
+        return cmp(ver, lower) === 0;
+      }
+    }
+  }
+  
+  /**
+   * @param {string} version - 实际解析版本（lockfile）
+   * @param {string} spec - 直接声明的版本或范围（manifest）
+   * @returns {boolean|null} 是否满足；null 表示无法判定
+   */
+  function satisfiesSpec(version, spec) {
+    const declared = String(spec ?? '').trim();
+    if (!declared || declared === '*' || /^[xX]$/.test(declared)) return true;
+    const ver = parseVer(version);
+    if (!ver || ver.major === null) return null;
+  
+    let decided = false;
+    for (const alt of declared.split('||')) {
+      const range = alt.trim();
+      if (!range) continue;
+      const hyphen = range.match(/^(\S+)\s+-\s+(\S+)$/);
+      const comps = hyphen
+        ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`]
+        : range.replace(/(>=|<=|>|<|==|=|\^|~=|~>|~)\s+/g, '$1').split(/[\s,]+/).filter(Boolean);
+      let all = true;
+      for (const c of comps) {
+        const r = testComparator(ver, c);
+        if (r === null) return null;
+        if (!r) { all = false; break; }
+      }
+      decided = true;
+      if (all) return true;
+    }
+    return decided ? false : null;
+  }
+  
+  __session_spec_match__.default = satisfiesSpec;
+  
+  
+  // Module exports
+  __session_spec_match__.satisfiesSpec = satisfiesSpec;
+})();
+
+
+// ============================================================================
+// Module: session_worker
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: Background Asynchronous Risk Scanner Worker
+   * 
+   * Runs in a detached child process.
+   * Discovers in-tree manifests, identifies dependencies, queries risk intelligence,
+   * updates .chainguard/risk.db snapshots, and refreshes scan cache metadata.
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const RiskDB = __storage_risk_db__.RiskDB;
+  const CacheManager = __storage_cache_manager__.CacheManager;
+  const MANIFEST_FILENAMES = __storage_cache_manager__.MANIFEST_FILENAMES;
+  const LOCKFILE_FILENAMES = __storage_cache_manager__.LOCKFILE_FILENAMES;
+  const parseManifest = __parsers_manifests_index__.parseManifest;
+  const inspectJarArchive = __parsers_binary_jar_inspector__.inspectJarArchive;
+  const checkPackages = __client__.checkPackages;
+  const detectRepo = __repo__.detectRepo;
+  const WorkerLock = __session_worker_lock__.WorkerLock;
+  const satisfiesSpec = __session_spec_match__.satisfiesSpec;
+  
+  // v1.5.3 五层资产模型（history_residue 在 go.sum 解析阶段即被剪枝，不上送）
+  const ASSET_TYPES = Object.freeze({
+    DIRECT_PROD: 'direct_prod',
+    TRANSITIVE_PROD: 'transitive_prod',
+    DEV_DEPENDENCY: 'dev_dependency',
+    STATIC_ARCHIVE: 'static_archive',
+    HISTORY_RESIDUE: 'history_residue'
+  });
+  
+  // 同一 name@version 被多处发现时取"最贴近开发者"的归属
+  const ASSET_PRIORITY = { direct_prod: 4, dev_dependency: 3, transitive_prod: 2, static_archive: 1 };
+  
+  /**
+   * 判定一个解析出的包属于哪一层资产
+   * @param {'manifest'|'lockfile'|'archive'} kind
+   * @param {Object} pkg - 解析器条目 { n, v, section?, declared_spec?, isIndirect? }
+   * @param {Map<string, {spec: string, assetType: string}>} directSpecs - 本生态直接依赖声明
+   * @returns {{ assetType: string, isTransitive: 0|1 }}
+   */
+  function classifyAsset(kind, pkg, directSpecs) {
+    if (kind === 'archive') return { assetType: ASSET_TYPES.STATIC_ARCHIVE, isTransitive: 1 };
+    if (kind === 'manifest') {
+      if (pkg.isIndirect) return { assetType: ASSET_TYPES.TRANSITIVE_PROD, isTransitive: 1 };
+      if (pkg.section === 'devDependencies') return { assetType: ASSET_TYPES.DEV_DEPENDENCY, isTransitive: 0 };
+      return { assetType: ASSET_TYPES.DIRECT_PROD, isTransitive: 0 };
+    }
+    const direct = directSpecs && directSpecs.get(pkg.n);
+    if (direct) {
+      const match = satisfiesSpec(pkg.v, direct.spec);
+      // null = 声明无法解析（git/file/workspace 等），按名称兜底视为直接依赖
+      if (match !== false) return { assetType: direct.assetType, isTransitive: 0 };
+    }
+    return { assetType: ASSET_TYPES.TRANSITIVE_PROD, isTransitive: 1 };
+  }
+  
+  /**
+   * 可修复性推导 + 传递依赖 overrides 片段
+   */
+  function deduceFixability(meta, ecosystem, suggestedTo, isProprietary) {
+    const assetType = meta?.assetType || ASSET_TYPES.DIRECT_PROD;
+    if (assetType === ASSET_TYPES.STATIC_ARCHIVE) return { fixability: 'archive_owner', suggested_patch: null };
+    if (assetType !== ASSET_TYPES.TRANSITIVE_PROD) return { fixability: 'direct_upgrade', suggested_patch: null };
+    if (isProprietary) return { fixability: 'parent_upgrade', suggested_patch: null };
+    if (ecosystem !== 'npm' || !suggestedTo || !meta?.n) return { fixability: 'parent_upgrade', suggested_patch: null };
+  
+    const range = /^[\^~<>=]/.test(suggestedTo) ? suggestedTo : `^${suggestedTo}`;
+    const entry = { [meta.n]: range };
+    const lockNames = Array.from(meta.sourceFiles || []).map(f => path.basename(f));
+    let patch;
+    if (lockNames.includes('pnpm-lock.yaml')) patch = { pnpm: { overrides: entry } };
+    else if (lockNames.includes('yarn.lock')) patch = { resolutions: entry };
+    else patch = { overrides: entry };
+    return { fixability: 'override', suggested_patch: JSON.stringify(patch) };
+  }
+  
+  /**
+   * Log message to worker log file and crash log
+   */
+  function logWorker(cwd, message) {
+    const timestamp = new Date().toISOString();
+    const line = `[${timestamp}] [Worker] ${message}\n`;
+    try {
+      const cgDir = path.join(cwd, '.chainguard');
+      if (!fs.existsSync(cgDir)) {
+        fs.mkdirSync(cgDir, { recursive: true });
+      }
+      fs.appendFileSync(path.join(cgDir, 'scanner.log'), line);
+    } catch (e) {}
+  
+    try {
+      fs.appendFileSync('/tmp/security-guard.log', line);
+    } catch (e) {}
+  }
+  
+  const SKIP_DIRS = new Set(['node_modules', 'vendor', 'target', 'dist', 'build']);
+  const ARCHIVE_RE = /\.(?:jar|war)$/i;
+  
+  /**
+   * Classify a discovered file: 'manifest' | 'lockfile' | 'archive' | null
+   */
+  function classifyScanFile(fileName) {
+    if (MANIFEST_FILENAMES.includes(fileName)) return 'manifest';
+    if (LOCKFILE_FILENAMES.includes(fileName)) return 'lockfile';
+    if (ARCHIVE_RE.test(fileName)) return 'archive';
+    return null;
+  }
+  
+  /**
+   * Scan workspace for manifest / lockfile / jar|war archives up to a given depth
+   * @param {string} rootDir
+   * @param {number} [maxDepth=4]
+   * @returns {Array<string>} List of absolute file paths
+   */
+  function findManifestFiles(rootDir, maxDepth = 4) {
+    const matched = [];
+  
+    const traverse = (dir, depth) => {
+      if (depth > maxDepth) return;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch (err) {
+        return;
+      }
+  
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
+  
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          traverse(fullPath, depth + 1);
+        } else if (entry.isFile() && classifyScanFile(entry.name)) {
+          matched.push(fullPath);
+        }
+      }
+    };
+  
+    traverse(rootDir, 0);
+    return matched;
+  }
+  
+  /**
+   * Extract CVE / advisory ID from text
+   */
+  function extractVulnId(text) {
+    if (!text) return 'UNKNOWN';
+    const match = String(text).match(/(CVE-\d{4}-\d+|GHSA-[a-z0-9-]+)/i);
+    return match ? match[1].toUpperCase() : 'UNKNOWN';
+  }
+  
+  /**
+   * Split "name@version" (scoped-name safe): "@tencent/a@1.0.0" -> { name: "@tencent/a", version: "1.0.0" }
+   */
+  function splitSpec(spec) {
+    const str = String(spec || '');
+    const at = str.lastIndexOf('@');
+    if (at <= 0) return { name: str, version: '' };
+    return { name: str.slice(0, at), version: str.slice(at + 1) };
+  }
+  
+  /**
+   * Build a risk snapshot from a server change/unfixable item (proprietary governance aware).
+   * - Nested OSS CVE in a proprietary package: record the real CVE, introduced_by = host package
+   * - Unidentified packages (PACKAGE_NOT_FOUND etc.): never fall back to UNKNOWN/CRITICAL
+   */
+  function buildSnapshot(item, { ecosystem, pkgName, pkgVer, pkgMap, reasonText, defaultSeverity }) {
+    const meta = lookupPkg(pkgMap, pkgName, pkgVer);
+    const sourceFiles = meta ? Array.from(meta.sourceFiles).join(';') : '';
+    const isTransitive = meta && meta.isTransitive === 1 ? 1 : 0;
+    const assetType = meta?.assetType || ASSET_TYPES.DIRECT_PROD;
+    const nestedCve = item.nested_cve || null;
+    const advisoryId = item.proprietary_advisory_id || null;
+    const isProprietary = item.is_proprietary === true || Boolean(nestedCve || advisoryId);
+  
+    let vulnId = nestedCve || advisoryId || item.cve || item.c || extractVulnId(reasonText);
+    if (vulnId === 'UNKNOWN') {
+      vulnId = reasonText || 'PACKAGE_NOT_FOUND';
+    }
+  
+    const suggestedTo = item.to || item.t || item.suggested_to || null;
+    const { fixability, suggested_patch } = deduceFixability(meta, ecosystem, suggestedTo, isProprietary);
+    const firstSource = meta ? Array.from(meta.sourceFiles)[0] : '';
+  
+    return {
+      purl: `pkg:${ecosystem}/${pkgName}@${pkgVer}`,
+      component_name: pkgName,
+      component_version: pkgVer,
+      ecosystem,
+      vulnerability_id: vulnId,
+      severity: parseSeverity(item.severity, defaultSeverity),
+      cvss_score: item.cvss_score || item.cvss || null,
+      is_transitive: isTransitive,
+      introduced_by: nestedCve ? `${pkgName}@${pkgVer}` : (sourceFiles || 'manifest'),
+      is_proprietary: isProprietary ? 1 : 0,
+      proprietary_advisory_id: advisoryId,
+      nested_cve_id: nestedCve,
+      asset_type: assetType,
+      fixability,
+      dep_path: firstSource ? `${firstSource} > ${pkgName}@${pkgVer}` : null,
+      suggested_patch
+    };
+  }
+  
+  function lookupPkg(pkgMap, name, ver) {
+    const exact = pkgMap.get(`${name}@${ver || '*'}`);
+    if (exact) return exact;
+    const wildcard = pkgMap.get(`${name}@*`);
+    if (wildcard) return wildcard;
+    for (const meta of pkgMap.values()) {
+      if (meta.n === name) return meta;
+    }
+    return null;
+  }
+  
+  /**
+   * Determine severity level from string or context
+   */
+  function parseSeverity(sevStr, defaultSev = 'HIGH') {
+    if (!sevStr) return defaultSev;
+    const upper = String(sevStr).toUpperCase();
+    if (upper.includes('CRITICAL')) return 'CRITICAL';
+    if (upper.includes('HIGH')) return 'HIGH';
+    if (upper.includes('MEDIUM')) return 'MEDIUM';
+    if (upper.includes('LOW')) return 'LOW';
+    return defaultSev;
+  }
+  
+  /**
+   * Execute background scan workflow
+   * 
+   * @param {Object} options
+   * @param {string} options.cwd - Project working directory
+   * @param {string} [options.repoId] - Repository identifier
+   * @param {string} [options.sessionId] - Claude Code session identifier
+   * @param {string} [options.serverUrl] - Security Gateway URL
+   * @param {string} [options.intelligenceVersion] - Current intelligence version
+   * @param {Function} [options.auditFn] - Optional mock audit function for testing
+   * @returns {Promise<Object>} Scan results summary
+   */
+  async function runBackgroundScan(options = {}) {
+    const startTime = Date.now();
+    const cwd = options.cwd || process.cwd();
+    let repoId = options.repoId || null;
+    if (!repoId) {
+      try {
+        const repoInfo = detectRepo(cwd);
+        repoId = repoInfo.repo_id || path.basename(cwd);
+      } catch (e) {
+        repoId = path.basename(cwd);
+      }
+    }
+    const sessionId = options.sessionId || `session-${Date.now()}`;
+    const serverUrl = options.serverUrl || process.env.CODEBUDDY_SECURITY_SERVER_URL || '';
+    const intelligenceVersion = options.intelligenceVersion || '';
+  
+    // v1.5.3: 单仓排他锁，避免 SessionStart 并发触发多个 Worker
+    const lock = new WorkerLock(cwd);
+    if (!lock.acquire()) {
+      logWorker(cwd, `Another scanner is running for ${cwd}, skipping (scanner.pid locked)`);
+      return { success: false, skipped: true, reason: 'SCANNER_LOCKED', repoId, sessionId, totalComponents: 0, totalRisks: 0, snapshots: [], durationMs: Date.now() - startTime };
+    }
+    try {
+      return await scanLocked({ startTime, cwd, repoId, sessionId, serverUrl, intelligenceVersion, options });
+    } finally {
+      lock.release();
+    }
+  }
+  
+  async function scanLocked({ startTime, cwd, repoId, sessionId, serverUrl, intelligenceVersion, options }) {
+    logWorker(cwd, `Starting background risk scan for repo=${repoId}, session=${sessionId}`);
+  
+    // 1. Discover manifests, lockfiles and binary archives
+    const discovered = findManifestFiles(cwd, 4);
+    const byKind = { manifest: [], lockfile: [], archive: [] };
+    for (const f of discovered) byKind[classifyScanFile(path.basename(f))].push(f);
+    logWorker(cwd, `Discovered ${byKind.manifest.length} manifest(s), ${byKind.lockfile.length} lockfile(s), ${byKind.archive.length} archive(s)`);
+  
+    // 2. Parse in layers: direct manifests -> lockfiles -> archives
+    const ecosystemMap = new Map(); // ecosystem -> Map<pkgKey, { n, v, sourceFiles: Set, isTransitive, assetType }>
+    const directSpecs = new Map(); // ecosystem -> Map<pkgName, { spec, assetType }>
+    let totalDiscoveredComponents = 0;
+  
+    const addPackages = (eco, packages, relPath, kind) => {
+      if (!ecosystemMap.has(eco)) ecosystemMap.set(eco, new Map());
+      if (!directSpecs.has(eco)) directSpecs.set(eco, new Map());
+      const pkgMap = ecosystemMap.get(eco);
+      const direct = directSpecs.get(eco);
+      for (const pkg of packages) {
+        if (!pkg || !pkg.n) continue;
+        const { assetType, isTransitive } = classifyAsset(kind, pkg, direct);
+        if (kind === 'manifest' && isTransitive === 0) {
+          const prev = direct.get(pkg.n);
+          // 同名在 dependencies 与 devDependencies 同时声明时，以生产依赖为准
+          if (!prev || ASSET_PRIORITY[assetType] > ASSET_PRIORITY[prev.assetType]) {
+            direct.set(pkg.n, { spec: pkg.declared_spec || pkg.v || '', assetType });
+          }
+        }
+        const key = `${pkg.n}@${pkg.v || '*'}`;
+        const existing = pkgMap.get(key);
+        if (!existing) {
+          pkgMap.set(key, { n: pkg.n, v: pkg.v || '*', sourceFiles: new Set([relPath]), isTransitive, assetType });
+          totalDiscoveredComponents++;
+        } else {
+          existing.sourceFiles.add(relPath);
+          if (ASSET_PRIORITY[assetType] > ASSET_PRIORITY[existing.assetType]) {
+            existing.assetType = assetType;
+            existing.isTransitive = isTransitive;
+          }
+        }
+      }
+    };
+  
+    for (const kind of ['manifest', 'lockfile', 'archive']) {
+      for (const file of byKind[kind]) {
+        try {
+          const relPath = path.relative(cwd, file);
+          const parsed = kind === 'archive'
+            ? { ecosystem: 'maven', packages: inspectJarArchive(file) }
+            : parseManifest(file, fs.readFileSync(file, 'utf-8'));
+          if (parsed && Array.isArray(parsed.packages) && parsed.packages.length > 0) {
+            addPackages(parsed.ecosystem, parsed.packages, relPath, kind);
+          }
+        } catch (err) {
+          logWorker(cwd, `Error parsing ${file}: ${err.message}`);
+        }
+      }
+    }
+  
+    logWorker(cwd, `Total unique components parsed: ${totalDiscoveredComponents}`);
+  
+    // 3. Perform security audit for each ecosystem
+    const detectedSnapshots = [];
+  
+    for (const [ecosystem, pkgMap] of ecosystemMap.entries()) {
+      const packagesToCheck = Array.from(pkgMap.values()).map(p => ({
+        n: p.n,
+        v: p.v === '*' ? '' : p.v
+      }));
+  
+      if (packagesToCheck.length === 0) continue;
+  
+      let auditResult = null;
+      try {
+        if (typeof options.auditFn === 'function') {
+          auditResult = await options.auditFn(ecosystem, packagesToCheck);
+        } else if (serverUrl) {
+          auditResult = await checkPackages(
+            ecosystem,
+            packagesToCheck,
+            { cwd, phase: 'SESSION_START' },
+            serverUrl,
+            10000,
+            1
+          );
+        }
+      } catch (err) {
+        logWorker(cwd, `Audit failed for ${ecosystem}: ${err.message}`);
+      }
+  
+      if (!auditResult) continue;
+  
+      // Process blocked/warned changes (remediations available)
+      if (Array.isArray(auditResult.changes)) {
+        for (const change of auditResult.changes) {
+          const fromSpec = splitSpec(change.from || change.f);
+          const pkgName = change.package || fromSpec.name || change.n;
+          const pkgVer = fromSpec.version || change.v || '';
+          detectedSnapshots.push(buildSnapshot(change, {
+            ecosystem, pkgName, pkgVer, pkgMap,
+            reasonText: change.reason || change.r || change.to || change.t,
+            defaultSeverity: auditResult.s === 'BLOCK' ? 'HIGH' : 'MEDIUM'
+          }));
+        }
+      }
+  
+      // Process unfixable vulnerabilities
+      const unfixables = Array.isArray(auditResult.unfixable) ? auditResult.unfixable : (Array.isArray(auditResult.u) ? auditResult.u : []);
+      for (const item of unfixables) {
+        detectedSnapshots.push(buildSnapshot(item, {
+          ecosystem,
+          pkgName: item.n || item.name,
+          pkgVer: item.v || item.version || '',
+          pkgMap,
+          reasonText: item.reason || item.r,
+          defaultSeverity: 'HIGH'
+        }));
+      }
+    }
+  
+    // 4. Upsert snapshots and update cache metadata in SQLite
+    let db = null;
+    try {
+      const dbPath = path.join(cwd, '.chainguard', 'risk.db');
+      db = new RiskDB(dbPath);
+      const cacheManager = new CacheManager({ workspaceRoot: cwd, db });
+  
+      if (detectedSnapshots.length > 0) {
+        db.saveSnapshots(repoId, sessionId, detectedSnapshots);
+      }
+  
+      cacheManager.updateCache(
+        repoId,
+        intelligenceVersion,
+        totalDiscoveredComponents,
+        detectedSnapshots.length
+      );
+  
+      logWorker(
+        cwd,
+        `Scan completed in ${Date.now() - startTime}ms. Saved ${detectedSnapshots.length} risks across ${totalDiscoveredComponents} components.`
+      );
+    } catch (err) {
+      logWorker(cwd, `Error saving risk snapshots: ${err.message}`);
+    } finally {
+      if (db) db.close();
+    }
+  
+    return {
+      success: true,
+      repoId,
+      sessionId,
+      totalComponents: totalDiscoveredComponents,
+      totalRisks: detectedSnapshots.length,
+      snapshots: detectedSnapshots,
+      durationMs: Date.now() - startTime
+    };
+  }
+  
+  // If executed directly from CLI as a child process (standalone worker.js only; bundle is handled by index.js:main)
+  if (process.argv[1] && process.argv[1].endsWith('worker.js')) {
+    let cwd = process.cwd();
+    let repoId = path.basename(cwd);
+    let sessionId = `session-${Date.now()}`;
+    let serverUrl = '';
+  
+    const args = process.argv.slice(2);
+    const filteredArgs = args.filter(a => a !== 'worker' && a !== '--worker');
+  
+    if (filteredArgs[0]) cwd = filteredArgs[0];
+    if (filteredArgs[1]) repoId = filteredArgs[1];
+    if (filteredArgs[2]) sessionId = filteredArgs[2];
+    if (filteredArgs[3]) serverUrl = filteredArgs[3];
+  
+    runBackgroundScan({ cwd, repoId, sessionId, serverUrl })
+      .then(result => {
+        process.exit(0);
+      })
+      .catch(err => {
+        try {
+          fs.appendFileSync('/tmp/security-guard.log', `[Worker Fatal] ${err.stack || err}\n`);
+        } catch (e) {}
+        process.exit(0); // Fail-open exit
+      });
+  }
+  
+  
+  // Module exports
+  __session_worker__.classifyAsset = classifyAsset;
+  __session_worker__.deduceFixability = deduceFixability;
+  __session_worker__.classifyScanFile = classifyScanFile;
+  __session_worker__.findManifestFiles = findManifestFiles;
+  __session_worker__.runBackgroundScan = runBackgroundScan;
+  __session_worker__.ASSET_TYPES = ASSET_TYPES;
+})();
+
+
+// ============================================================================
+// Module: session_session_scanner
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: SessionStart Lifecycle Hook Handler
+   * Performs instant non-blocking cache evaluation and spawns detached background scanner.
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const { spawn } = require('child_process');
+  const RiskDB = __storage_risk_db__.RiskDB;
+  const CacheManager = __storage_cache_manager__.CacheManager;
+  const detectRepo = __repo__.detectRepo;
+  
+  /**
+   * Handle SessionStart event
+   * Guaranteed to return in < 15ms without blocking developer session.
+   * 
+   * @param {Object} input - Raw hook input from Claude Code
+   * @param {Object} [ui] - UI logger
+   * @param {Object} [options]
+   * @returns {Promise<{ handled: boolean, cacheHit: boolean, spawned?: boolean, durationMs: number }>}
+   */
+  async function handleSessionStart(input, ui = null, options = {}) {
+    const startTime = Date.now();
+    const cwd = input.cwd || process.cwd();
+    const sessionId = input.session_id || `session-${Date.now()}`;
+  
+    let repoId = input.repo_id || input.repo || null;
+    if (!repoId) {
+      try {
+        const repoInfo = detectRepo(cwd);
+        repoId = repoInfo.repo_id || path.basename(cwd);
+      } catch (e) {
+        repoId = path.basename(cwd);
+      }
+    }
+  
+    let db = null;
+    try {
+      const dbPath = path.join(cwd, '.chainguard', 'risk.db');
+      db = new RiskDB(dbPath);
+      const cacheManager = new CacheManager({ workspaceRoot: cwd, db });
+  
+      const currentIntelVersion = options.config?.intelligenceVersion || '';
+      const cacheCheck = cacheManager.isCacheValid(repoId, currentIntelVersion);
+  
+      if (cacheCheck.valid) {
+        const risksCount = cacheCheck.metadata?.total_risks || 0;
+        if (ui?.log) {
+          ui.log(`[ChainGuard] 🛡️ 仓库基线有效，当前受控在盘风险 ${risksCount} 项，已开启实时防护。`);
+        }
+        db.close();
+        return {
+          handled: true,
+          cacheHit: true,
+          totalRisks: risksCount,
+          durationMs: Date.now() - startTime
+        };
+      }
+  
+      db.close();
+    } catch (err) {
+      if (db) db.close();
+    }
+  
+    // Cache missed or first run: spawn detached background worker
+    try {
+      const serverUrl = options.config?.serverUrl || process.env.CODEBUDDY_SECURITY_SERVER_URL || '';
+  
+      let workerScript = '';
+      let workerArgs = [];
+  
+      const currentScript = process.argv[1] || '';
+      const directWorker = path.join(path.dirname(currentScript), 'session', 'worker.js');
+      const siblingWorker = path.join(path.dirname(currentScript), 'worker.js');
+  
+      if (fs.existsSync(directWorker)) {
+        workerScript = directWorker;
+        workerArgs = [cwd, repoId, sessionId, serverUrl];
+      } else if (fs.existsSync(siblingWorker)) {
+        workerScript = siblingWorker;
+        workerArgs = [cwd, repoId, sessionId, serverUrl];
+      } else {
+        // Bundled single-file distribution (security-guard.cjs)
+        workerScript = currentScript;
+        workerArgs = ['worker', cwd, repoId, sessionId, serverUrl];
+      }
+  
+      const child = spawn(
+        process.execPath,
+        [workerScript, ...workerArgs],
+        {
+          detached: true,
+          stdio: 'ignore',
+          env: { ...process.env }
+        }
+      );
+  
+      child.unref();
+  
+      if (ui?.log) {
+        ui.log(`[ChainGuard] 🔍 已拉起后台异步依赖体检 (pid: ${child.pid})，不阻塞开发。耗时: ${Date.now() - startTime}ms`);
+      }
+  
+      return {
+        handled: true,
+        cacheHit: false,
+        spawned: true,
+        pid: child.pid,
+        durationMs: Date.now() - startTime
+      };
+    } catch (err) {
+      if (ui?.log) {
+        ui.log(`[SessionStart] Failed to spawn background worker: ${err.message}`);
+      }
+      return { handled: false, error: err.message, durationMs: Date.now() - startTime };
+    }
+  }
+  
+  
+  // Module exports
+  __session_session_scanner__.handleSessionStart = handleSessionStart;
+})();
+
+
+// ============================================================================
+// Module: session_post_commit_verify
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: Post-Commit Remediation Verification & State Machine
+   * 
+   * Verifies whether previously detected risks have been genuinely remediated in code:
+   * - Component removed -> FIXED_VERIFIED
+   * - Component upgraded to safe version -> FIXED_VERIFIED
+   * - Component upgraded but still vulnerable -> REMEDIATION_REGRESSED
+   * - Deferred risk with expired TTL -> UNRESOLVED
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const RiskDB = __storage_risk_db__.RiskDB;
+  const CacheManager = __storage_cache_manager__.CacheManager;
+  const findManifestFiles = __session_worker__.findManifestFiles;
+  const parseManifest = __parsers_manifests_index__.parseManifest;
+  const checkPackages = __client__.checkPackages;
+  const detectRepo = __repo__.detectRepo;
+  
+  /**
+   * Execute Post-Commit remediation verification
+   * 
+   * @param {Object} options
+   * @param {string} [options.cwd]
+   * @param {string} [options.repoId]
+   * @param {string} [options.sessionId]
+   * @param {string} [options.serverUrl]
+   * @param {Function} [options.auditFn] - Optional mock audit function for testing
+   * @returns {Promise<{
+   *   success: boolean,
+   *   verifiedCount: number,
+   *   regressedCount: number,
+   *   expiredCount: number,
+   *   unchangedCount: number,
+   *   details: Array<Object>
+   * }>}
+   */
+  async function verifyPostCommitRemediation(options = {}) {
+    const cwd = options.cwd || process.cwd();
+    let repoId = options.repoId || null;
+    if (!repoId) {
+      try {
+        const repoInfo = detectRepo(cwd);
+        repoId = repoInfo.repo_id || path.basename(cwd);
+      } catch (e) {
+        repoId = path.basename(cwd);
+      }
+    }
+  
+    const sessionId = options.sessionId || `verify-${Date.now()}`;
+    const serverUrl = options.serverUrl || process.env.CODEBUDDY_SECURITY_SERVER_URL || '';
+  
+    const dbPath = path.join(cwd, '.chainguard', 'risk.db');
+    if (!fs.existsSync(dbPath)) {
+      return {
+        success: true,
+        verifiedCount: 0,
+        regressedCount: 0,
+        expiredCount: 0,
+        unchangedCount: 0,
+        details: []
+      };
+    }
+  
+    const db = new RiskDB(dbPath);
+    const cacheManager = new CacheManager({ workspaceRoot: cwd, db });
+  
+    // 1. Discover all currently declared dependencies in workspace manifests
+    const manifestFiles = findManifestFiles(cwd, 3);
+    const currentComponents = new Map(); // key: `${ecosystem}:${component_name}` -> Array<{ version, file }>
+  
+    for (const file of manifestFiles) {
+      try {
+        const content = fs.readFileSync(file, 'utf-8');
+        const parsed = parseManifest(file, content);
+        if (parsed && Array.isArray(parsed.packages)) {
+          const eco = parsed.ecosystem;
+          for (const pkg of parsed.packages) {
+            if (!pkg || !pkg.n) continue;
+            const key = `${eco}:${pkg.n}`.toLowerCase();
+            if (!currentComponents.has(key)) {
+              currentComponents.set(key, []);
+            }
+            currentComponents.get(key).push({
+              version: pkg.v || '*',
+              file: path.relative(cwd, file)
+            });
+          }
+        }
+      } catch (_) {}
+    }
+  
+    // 2. Query all active risk snapshots
+    const snapshots = db.getSnapshots(repoId);
+    const activeStatuses = new Set([
+      'DETECTED', 'NOTIFIED', 'ACCEPTED', 'REMEDIATION_ATTEMPTED',
+      'DEFERRED', 'ACCEPTED_RISK', 'UNRESOLVED', 'REMEDIATION_REGRESSED'
+    ]);
+  
+    let verifiedCount = 0;
+    let regressedCount = 0;
+    let expiredCount = 0;
+    let unchangedCount = 0;
+    const details = [];
+    const now = Date.now();
+  
+    for (const snapshot of snapshots) {
+      if (!activeStatuses.has(snapshot.current_status)) {
+        continue;
+      }
+  
+      const compKey = `${snapshot.ecosystem}:${snapshot.component_name}`.toLowerCase();
+  
+      // Check 1: TTL Expiration for DEFERRED risks
+      if (snapshot.current_status === 'DEFERRED' && snapshot.defer_expires_at && now > snapshot.defer_expires_at) {
+        db.updateSnapshotStatus(snapshot.id, 'UNRESOLVED', {
+          session_id: sessionId,
+          event_type: 'TTL_EXPIRED',
+          decision_reason: 'Deferred exemption period expired, reverted to UNRESOLVED'
+        });
+        expiredCount++;
+        details.push({
+          id: snapshot.id,
+          component: snapshot.component_name,
+          fromStatus: 'DEFERRED',
+          toStatus: 'UNRESOLVED',
+          reason: 'TTL expired'
+        });
+        continue;
+      }
+  
+      // Check 2: Has component been completely removed from manifests?
+      if (!currentComponents.has(compKey)) {
+        db.updateSnapshotStatus(snapshot.id, 'FIXED_VERIFIED', {
+          session_id: sessionId,
+          event_type: 'VERIFY_PASS',
+          developer_decision: 'FIXED',
+          decision_reason: 'Verified: Component completely removed from manifests'
+        });
+        verifiedCount++;
+        details.push({
+          id: snapshot.id,
+          component: snapshot.component_name,
+          fromStatus: snapshot.current_status,
+          toStatus: 'FIXED_VERIFIED',
+          reason: 'Removed from manifests'
+        });
+        continue;
+      }
+  
+      // Check 3: Component is present; check version
+      const occurrences = currentComponents.get(compKey);
+      const hasOriginalVulnerableVersion = occurrences.some(
+        o => o.version === snapshot.component_version || snapshot.component_version === '*'
+      );
+  
+      if (hasOriginalVulnerableVersion) {
+        // Still at the vulnerable version
+        unchangedCount++;
+        continue;
+      }
+  
+      // Versions have changed/upgraded! Re-audit new version
+      const newVersions = [...new Set(occurrences.map(o => o.version))];
+      let isStillVulnerable = false;
+      let regressionReason = '';
+  
+      try {
+        const packagesToCheck = newVersions.map(v => ({ n: snapshot.component_name, v: v === '*' ? '' : v }));
+        let auditResult = null;
+  
+        if (typeof options.auditFn === 'function') {
+          auditResult = await options.auditFn(snapshot.ecosystem, packagesToCheck);
+        } else if (serverUrl) {
+          auditResult = await checkPackages(
+            snapshot.ecosystem,
+            packagesToCheck,
+            { cwd, phase: 'POST_COMMIT' },
+            serverUrl,
+            5000,
+            1
+          );
+        }
+  
+        if (auditResult && auditResult.s === 'BLOCK') {
+          isStillVulnerable = true;
+          regressionReason = auditResult.reason || 'Upgraded version still matches security vulnerability';
+        }
+      } catch (_) {}
+  
+      if (isStillVulnerable) {
+        db.updateSnapshotStatus(snapshot.id, 'REMEDIATION_REGRESSED', {
+          session_id: sessionId,
+          event_type: 'VERIFY_FAIL',
+          decision_reason: `Regression: ${regressionReason}`
+        });
+        regressedCount++;
+        details.push({
+          id: snapshot.id,
+          component: snapshot.component_name,
+          fromStatus: snapshot.current_status,
+          toStatus: 'REMEDIATION_REGRESSED',
+          reason: regressionReason
+        });
+      } else {
+        const reasonStr = `Verified: Upgraded from ${snapshot.component_version} to ${newVersions.join(', ')}`;
+        db.updateSnapshotStatus(snapshot.id, 'FIXED_VERIFIED', {
+          session_id: sessionId,
+          event_type: 'VERIFY_PASS',
+          developer_decision: 'FIXED',
+          decision_reason: reasonStr
+        });
+        verifiedCount++;
+        details.push({
+          id: snapshot.id,
+          component: snapshot.component_name,
+          fromStatus: snapshot.current_status,
+          toStatus: 'FIXED_VERIFIED',
+          reason: reasonStr
+        });
+      }
+    }
+  
+    // Update cache metadata with new total risks
+    if (verifiedCount > 0 || regressedCount > 0) {
+      const stats = db.getStats(repoId);
+      cacheManager.updateCache(repoId, '', currentComponents.size, stats.outstanding);
+    }
+  
+    db.close();
+  
+    return {
+      success: true,
+      repoId,
+      verifiedCount,
+      regressedCount,
+      expiredCount,
+      unchangedCount,
+      details
+    };
+  }
+  
+  // CLI entry point
+  async function postCommitVerifyCLI() {
+    const args = process.argv.slice(2);
+    const cwdIdx = args.indexOf('--cwd');
+    const cwd = cwdIdx !== -1 && args[cwdIdx + 1] ? args[cwdIdx + 1] : process.cwd();
+  
+    const result = await verifyPostCommitRemediation({ cwd });
+    if (result.verifiedCount > 0) {
+      process.stdout.write(
+        `\x1b[32m[ChainGuard Post-Commit] 🎉 验真成功：确认修复消减 ${result.verifiedCount} 项开源风险组件！\x1b[0m\n`
+      );
+      for (const d of result.details) {
+        if (d.toStatus === 'FIXED_VERIFIED') {
+          process.stdout.write(`  ✔ ${d.component}: ${d.reason}\n`);
+        }
+      }
+    } else if (result.regressedCount > 0) {
+      process.stdout.write(
+        `\x1b[31m[ChainGuard Post-Commit] ⚠️ 警告：检测到 ${result.regressedCount} 项依赖升级后仍存在高危漏洞 (REMEDIATION_REGRESSED)！\x1b[0m\n`
+      );
+    } else {
+      process.stdout.write(
+        `[ChainGuard Post-Commit] ℹ️ 复核完毕：在盘依赖版本与基线一致，无新增核销项。\n`
+      );
+    }
+  }
+  
+  if (process.argv[1] && (process.argv[1].endsWith('post-commit-verify.js') || process.argv[2] === 'verify-commit' || process.argv[2] === '--verify-commit')) {
+    postCommitVerifyCLI();
+  }
+  
+  
+  // Module exports
+  __session_post_commit_verify__.verifyPostCommitRemediation = verifyPostCommitRemediation;
+  __session_post_commit_verify__.postCommitVerifyCLI = postCommitVerifyCLI;
+})();
+
+
+// ============================================================================
+// Module: cli_pre_commit_check
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: Pre-Commit Dual-Track Risk Check CLI
+   * 
+   * Implements:
+   * 1. Track A: Change Risk Check (hard blocking gate for newly introduced/downgraded high-risk dependencies in staged changes)
+   * 2. Track B: Outstanding Risk Check (soft debt reminder for pre-existing baseline risks, unless STRICT_BASELINE_GATE=true)
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const { execFileSync } = require('child_process');
+  const RiskDB = __storage_risk_db__.RiskDB;
+  const MANIFEST_FILENAMES = __storage_cache_manager__.MANIFEST_FILENAMES;
+  const parseManifest = __parsers_manifests_index__.parseManifest;
+  const detectEcosystem = __parsers_manifests_index__.detectEcosystem;
+  const checkPackages = __client__.checkPackages;
+  const detectRepo = __repo__.detectRepo;
+  
+  // ANSI terminal colors
+  const RED = '\x1b[31m';
+  const GREEN = '\x1b[32m';
+  const YELLOW = '\x1b[33m';
+  const BOLD = '\x1b[1m';
+  const RESET = '\x1b[0m';
+  
+  /**
+   * Get changed manifest files from git staging area
+   * @param {string} cwd
+   * @returns {Array<{ relPath: string, stagedContent: string, headContent: string, ecosystem: string }>}
+   */
+  function getStagedManifestChanges(cwd) {
+    let stagedFilesOutput = '';
+    try {
+      stagedFilesOutput = execFileSync('git', ['diff', '--cached', '--name-only'], {
+        cwd,
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      });
+    } catch (err) {
+      return [];
+    }
+  
+    const stagedFiles = stagedFilesOutput.split('\n').map(f => f.trim()).filter(Boolean);
+    const targetManifests = new Set(MANIFEST_FILENAMES);
+    const results = [];
+  
+    for (const relPath of stagedFiles) {
+      const filename = path.basename(relPath);
+      const ecosystem = detectEcosystem(relPath);
+      if (!ecosystem || !targetManifests.has(filename)) {
+        continue;
+      }
+  
+      let stagedContent = '';
+      try {
+        stagedContent = execFileSync('git', ['show', `:${relPath}`], {
+          cwd,
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'ignore']
+        });
+      } catch (e) {
+        stagedContent = '';
+      }
+  
+      let headContent = '';
+      try {
+        headContent = execFileSync('git', ['show', `HEAD:${relPath}`], {
+          cwd,
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'ignore']
+        });
+      } catch (e) {
+        headContent = '';
+      }
+  
+      results.push({ relPath, stagedContent, headContent, ecosystem });
+    }
+  
+    return results;
+  }
+  
+  /**
+   * Extract newly added or modified dependency packages in staged changes
+   * @param {Array<{ relPath: string, stagedContent: string, headContent: string, ecosystem: string }>} manifestChanges
+   * @returns {Map<string, Array<{ n: string, v: string, sourceFile: string }>>} Grouped by ecosystem
+   */
+  function extractNewOrChangedPackages(manifestChanges) {
+    const ecoMap = new Map();
+  
+    for (const item of manifestChanges) {
+      const stagedParsed = parseManifest(item.relPath, item.stagedContent);
+      const headParsed = parseManifest(item.relPath, item.headContent);
+  
+      const stagedPkgs = (stagedParsed && Array.isArray(stagedParsed.packages)) ? stagedParsed.packages : [];
+      const headPkgs = (headParsed && Array.isArray(headParsed.packages)) ? headParsed.packages : [];
+  
+      const headMap = new Map();
+      for (const p of headPkgs) {
+        if (p && p.n) headMap.set(p.n, p.v || '');
+      }
+  
+      const changed = [];
+      for (const p of stagedPkgs) {
+        if (!p || !p.n) continue;
+        const headVer = headMap.get(p.n);
+        if (headVer === undefined || headVer !== (p.v || '')) {
+          changed.push({
+            n: p.n,
+            v: p.v || '',
+            sourceFile: item.relPath,
+            isNew: headVer === undefined,
+            fromVersion: headVer || null
+          });
+        }
+      }
+  
+      if (changed.length > 0) {
+        if (!ecoMap.has(item.ecosystem)) {
+          ecoMap.set(item.ecosystem, []);
+        }
+        ecoMap.get(item.ecosystem).push(...changed);
+      }
+    }
+  
+    return ecoMap;
+  }
+  
+  /**
+   * Run Pre-Commit Dual-Track Check
+   * 
+   * @param {Object} options
+   * @param {string} [options.cwd]
+   * @param {string} [options.repoId]
+   * @param {string} [options.serverUrl]
+   * @param {boolean} [options.strict] - Enforce strict gate on pre-existing baseline technical debt
+   * @param {Function} [options.auditFn] - Mock audit function for testing
+   * @returns {Promise<{ blocked: boolean, changeRisks: Array, outstandingRisks: Array, message: string }>}
+   */
+  async function runPreCommitCheck(options = {}) {
+    const cwd = options.cwd || process.cwd();
+    let repoId = options.repoId || null;
+    if (!repoId) {
+      try {
+        const repoInfo = detectRepo(cwd);
+        repoId = repoInfo.repo_id || path.basename(cwd);
+      } catch (e) {
+        repoId = path.basename(cwd);
+      }
+    }
+  
+    const serverUrl = options.serverUrl || process.env.CODEBUDDY_SECURITY_SERVER_URL || '';
+    const strictMode = options.strict || process.env.STRICT_BASELINE_GATE === 'true';
+  
+    // 1. Track A: Change Risk Check
+    const manifestChanges = getStagedManifestChanges(cwd);
+    const changedPkgsByEco = extractNewOrChangedPackages(manifestChanges);
+  
+    const changeRisks = [];
+  
+    for (const [ecosystem, pkgList] of changedPkgsByEco.entries()) {
+      const packagesToCheck = pkgList.map(p => ({ n: p.n, v: p.v }));
+      let auditResult = null;
+      try {
+        if (typeof options.auditFn === 'function') {
+          auditResult = await options.auditFn(ecosystem, packagesToCheck);
+        } else if (serverUrl) {
+          auditResult = await checkPackages(
+            ecosystem,
+            packagesToCheck,
+            { cwd, phase: 'PRE_COMMIT' },
+            serverUrl,
+            5000,
+            1
+          );
+        }
+      } catch (err) {
+        // Audit fail-open on network issues
+      }
+  
+      if (!auditResult) continue;
+  
+      if (auditResult.s === 'BLOCK') {
+        const blockedChanges = auditResult.changes || [];
+        const unfixables = auditResult.unfixable || auditResult.u || [];
+  
+        for (const c of blockedChanges) {
+          const pkgName = c.package || (c.from || '').split('@')[0] || c.n;
+          const pkgVer = (c.from || '').split('@')[1] || c.v || '';
+          const match = pkgList.find(p => p.n === pkgName);
+          changeRisks.push({
+            component: pkgName,
+            version: pkgVer || match?.v || '',
+            ecosystem,
+            cve: c.cve || 'KNOWN-VULN',
+            severity: c.severity || 'CRITICAL',
+            reason: c.reason || `Vulnerable component detected (recommend upgrading to ${c.to || 'secure version'})`,
+            suggestedFix: c.to || null,
+            sourceFile: match?.sourceFile || 'manifest'
+          });
+        }
+  
+        for (const u of unfixables) {
+          const pkgName = u.n || u.name;
+          const pkgVer = u.v || u.version || '';
+          const match = pkgList.find(p => p.n === pkgName);
+          changeRisks.push({
+            component: pkgName,
+            version: pkgVer || match?.v || '',
+            ecosystem,
+            cve: u.cve || 'KNOWN-VULN',
+            severity: u.severity || 'CRITICAL',
+            reason: u.reason || 'Unfixable high-risk vulnerability',
+            suggestedFix: null,
+            sourceFile: match?.sourceFile || 'manifest'
+          });
+        }
+      }
+    }
+  
+    // 2. Track B: Outstanding Risk Check (Read from local risk.db)
+    let outstandingRisks = [];
+    try {
+      const dbPath = path.join(cwd, '.chainguard', 'risk.db');
+      if (fs.existsSync(dbPath)) {
+        const db = new RiskDB(dbPath);
+        const snapshots = db.getSnapshots(repoId);
+        outstandingRisks = snapshots.filter(s =>
+          s.current_status === 'DETECTED' ||
+          s.current_status === 'NOTIFIED' ||
+          s.current_status === 'DEFERRED'
+        );
+        db.close();
+      }
+    } catch (err) {}
+  
+    // 3. Make Decision & Format Output
+    const isBlocked = changeRisks.length > 0 || (strictMode && outstandingRisks.length > 0);
+  
+    let outputMessage = '';
+  
+    if (changeRisks.length > 0) {
+      outputMessage += `\n${RED}${BOLD}[ChainGuard Pre-Commit] ❌ 阻断提交：本次暂存区改动引入 ${changeRisks.length} 项高危/致命漏洞！${RESET}\n\n`;
+      for (const r of changeRisks) {
+        outputMessage += `  • ${BOLD}${r.component}@${r.version}${RESET} (${r.ecosystem})\n`;
+        outputMessage += `    - 漏洞标识: ${RED}${r.cve}${RESET} [${r.severity}]\n`;
+        outputMessage += `    - 风险说明: ${r.reason}\n`;
+        if (r.suggestedFix) {
+          outputMessage += `    - 修复建议: 升级至 ${GREEN}${r.suggestedFix}${RESET}\n`;
+        }
+        outputMessage += `    - 涉及文件: ${r.sourceFile}\n\n`;
+      }
+      outputMessage += `${RED}请修复上述高危依赖后再尝试提交。若需紧急发版申请例外豁免，请使用 chainguard exception。<${RESET}\n`;
+    } else {
+      outputMessage += `\n${GREEN}[ChainGuard Pre-Commit] ✅ 变更审计通过：本次提交未引入新的高危开源组件。${RESET}\n`;
+    }
+  
+    if (outstandingRisks.length > 0) {
+      if (strictMode) {
+        outputMessage += `\n${RED}${BOLD}[ChainGuard Pre-Commit] ⛔ STRICT 门禁阻断：当前仓库存在 ${outstandingRisks.length} 项未解决的历史技术债，STRICT_BASELINE_GATE 模式下禁止提交。${RESET}\n`;
+      } else {
+        outputMessage += `\n${YELLOW}[ChainGuard Pre-Commit] 💡 提示：当前工程仍有 ${outstandingRisks.length} 项历史技术债待排期治理（本次改动未触及，不阻塞提交）。${RESET}\n`;
+      }
+    }
+  
+    return {
+      blocked: isBlocked,
+      changeRisks,
+      outstandingRisks,
+      message: outputMessage
+    };
+  }
+  
+  // CLI entry point
+  async function preCommitCheckCLI() {
+    const args = process.argv.slice(2);
+    const strict = args.includes('--strict') || process.env.STRICT_BASELINE_GATE === 'true';
+  
+    const cwdIdx = args.indexOf('--cwd');
+    const cwd = cwdIdx !== -1 && args[cwdIdx + 1] ? args[cwdIdx + 1] : process.cwd();
+  
+    const result = await runPreCommitCheck({ cwd, strict });
+    process.stdout.write(result.message + '\n');
+    process.exit(result.blocked ? 1 : 0);
+  }
+  
+  if (process.argv[1] && (process.argv[1].endsWith('pre-commit-check.js') || process.argv[2] === 'check-staged' || process.argv[2] === '--check-staged')) {
+    preCommitCheckCLI();
+  }
+  
+  
+  // Module exports
+  __cli_pre_commit_check__.getStagedManifestChanges = getStagedManifestChanges;
+  __cli_pre_commit_check__.extractNewOrChangedPackages = extractNewOrChangedPackages;
+  __cli_pre_commit_check__.runPreCommitCheck = runPreCommitCheck;
+  __cli_pre_commit_check__.preCommitCheckCLI = preCommitCheckCLI;
+})();
+
+
+// ============================================================================
+// Module: cli_decision
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: Developer Risk Decision CLI (defer / accept-risk)
+   * 
+   * Supports:
+   * - chainguard defer <component|cve> [--days 14] [--reason "..."]
+   * - chainguard accept-risk <component|cve> [--reason "..."]
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const RiskDB = __storage_risk_db__.RiskDB;
+  const detectRepo = __repo__.detectRepo;
+  
+  /**
+   * Handle developer decision (defer or accept-risk)
+   * 
+   * @param {Object} options
+   * @param {'DEFER'|'ACCEPT_RISK'|'ACCEPT'} options.action
+   * @param {string} options.target - Component name or CVE ID
+   * @param {string} [options.reason] - Justification reason
+   * @param {number} [options.days=14] - TTL in days for DEFER
+   * @param {string} [options.cwd]
+   * @param {string} [options.repoId]
+   * @returns {Promise<{ success: boolean, updatedCount: number, message: string }>}
+   */
+  async function applyDeveloperDecision(options = {}) {
+    const cwd = options.cwd || process.cwd();
+    let repoId = options.repoId || null;
+    if (!repoId) {
+      try {
+        const repoInfo = detectRepo(cwd);
+        repoId = repoInfo.repo_id || path.basename(cwd);
+      } catch (e) {
+        repoId = path.basename(cwd);
+      }
+    }
+  
+    const dbPath = path.join(cwd, '.chainguard', 'risk.db');
+    if (!fs.existsSync(dbPath)) {
+      return { success: false, updatedCount: 0, message: 'No .chainguard/risk.db found in workspace' };
+    }
+  
+    const db = new RiskDB(dbPath);
+    const snapshots = db.getSnapshots(repoId);
+    const targetLower = String(options.target || '').toLowerCase().trim();
+  
+    const matched = snapshots.filter(s =>
+      s.component_name.toLowerCase() === targetLower ||
+      s.vulnerability_id.toLowerCase() === targetLower ||
+      s.purl.toLowerCase().includes(targetLower)
+    );
+  
+    if (matched.length === 0) {
+      db.close();
+      return {
+        success: false,
+        updatedCount: 0,
+        message: `No active risks matched target '${options.target}' in repo ${repoId}`
+      };
+    }
+  
+    let newStatus = 'DETECTED';
+    let eventType = 'DEVELOPER_DECISION';
+    let expiresAt = null;
+  
+    if (options.action === 'DEFER') {
+      newStatus = 'DEFERRED';
+      eventType = 'USER_DEFER';
+      const days = options.days || 14;
+      expiresAt = Date.now() + days * 24 * 60 * 60 * 1000;
+    } else if (options.action === 'ACCEPT_RISK') {
+      newStatus = 'ACCEPTED_RISK';
+      eventType = 'USER_ACCEPT_RISK';
+    } else if (options.action === 'ACCEPT') {
+      newStatus = 'ACCEPTED';
+      eventType = 'USER_ACCEPT';
+    }
+  
+    let updatedCount = 0;
+    for (const s of matched) {
+      const ok = db.updateSnapshotStatus(s.id, newStatus, {
+        developer_decision: options.action,
+        decision_reason: options.reason || 'Developer CLI decision',
+        defer_expires_at: expiresAt,
+        event_type: eventType
+      });
+      if (ok) updatedCount++;
+    }
+  
+    db.close();
+  
+    const msg = options.action === 'DEFER'
+      ? `Successfully deferred ${updatedCount} risk(s) for ${options.days || 14} days.`
+      : `Successfully set ${updatedCount} risk(s) to ${newStatus}.`;
+  
+    return { success: true, updatedCount, message: msg };
+  }
+  
+  // CLI handler
+  async function decisionCLI() {
+    const args = process.argv.slice(2);
+    const action = args[0] === 'defer' ? 'DEFER' : (args[0] === 'accept-risk' ? 'ACCEPT_RISK' : 'ACCEPT');
+    const target = args[1];
+  
+    if (!target) {
+      process.stdout.write(`Usage: chainguard ${args[0]} <component|CVE> [--days 14] [--reason "message"]\n`);
+      process.exit(1);
+    }
+  
+    let days = 14;
+    const daysIdx = args.indexOf('--days');
+    if (daysIdx !== -1 && args[daysIdx + 1]) {
+      days = parseInt(args[daysIdx + 1], 10) || 14;
+    }
+  
+    let reason = '';
+    const reasonIdx = args.indexOf('--reason');
+    if (reasonIdx !== -1 && args[reasonIdx + 1]) {
+      reason = args[reasonIdx + 1];
+    }
+  
+    const result = await applyDeveloperDecision({ action, target, days, reason });
+    process.stdout.write(`[ChainGuard] ${result.message}\n`);
+    process.exit(result.success ? 0 : 1);
+  }
+  
+  
+  // Module exports
+  __cli_decision__.applyDeveloperDecision = applyDeveloperDecision;
+  __cli_decision__.decisionCLI = decisionCLI;
+})();
+
+
+// ============================================================================
+// Module: cli_stats
+// ============================================================================
+
+(function() {
+  /**
+   * ChainGuard Stage B: Operations Metrics Dashboard CLI (chainguard stats)
+   * 
+   * Generates governance KPIs:
+   * 1. Risk Discovery (Total components & risks)
+   * 2. Risk Remediation Rate (% of risks verified eliminated)
+   * 3. Risk Adoption Efficacy (% of accepted suggestions actually fixed)
+   * 4. Net Technical Debt Reduction
+   */
+  
+  const fs = require('fs');
+  const path = require('path');
+  const RiskDB = __storage_risk_db__.RiskDB;
+  const detectRepo = __repo__.detectRepo;
+  
+  const BOLD = '\x1b[1m';
+  const GREEN = '\x1b[32m';
+  const YELLOW = '\x1b[33m';
+  const RED = '\x1b[31m';
+  const CYAN = '\x1b[36m';
+  const RESET = '\x1b[0m';
+  
+  /**
+   * Fetch governance metrics for repository
+   * @param {Object} options
+   * @param {string} [options.cwd]
+   * @param {string} [options.repoId]
+   */
+  function getOperationsMetrics(options = {}) {
+    const cwd = options.cwd || process.cwd();
+    let repoId = options.repoId || null;
+    if (!repoId) {
+      try {
+        const repoInfo = detectRepo(cwd);
+        repoId = repoInfo.repo_id || path.basename(cwd);
+      } catch (e) {
+        repoId = path.basename(cwd);
+      }
+    }
+  
+    const dbPath = path.join(cwd, '.chainguard', 'risk.db');
+    if (!fs.existsSync(dbPath)) {
+      return {
+        repo_id: repoId,
+        total_components: 0,
+        total_risks: 0,
+        by_status: {},
+        by_severity: {},
+        remediation_rate: '0.0%',
+        adoption_efficacy: '0.0%',
+        verified_fixed: 0,
+        outstanding: 0,
+        last_scan_at: null
+      };
+    }
+  
+    const db = new RiskDB(dbPath);
+    const cacheMeta = db.getCacheMetadata(repoId);
+    const rawStats = db.getStats(repoId);
+  
+    const totalRisks = rawStats.total || 0;
+    const verifiedFixed = rawStats.verified_fixed || 0;
+    const accepted = rawStats.by_status['ACCEPTED'] || 0;
+  
+    const remediationRate = totalRisks > 0
+      ? ((verifiedFixed / totalRisks) * 100).toFixed(1) + '%'
+      : '0.0%';
+  
+    const totalAcceptedOrFixed = accepted + verifiedFixed;
+    const adoptionEfficacy = totalAcceptedOrFixed > 0
+      ? ((verifiedFixed / totalAcceptedOrFixed) * 100).toFixed(1) + '%'
+      : 'N/A';
+  
+    const metrics = {
+      repo_id: repoId,
+      total_components: cacheMeta?.total_components || 0,
+      total_risks: totalRisks,
+      by_status: rawStats.by_status || {},
+      by_severity: rawStats.by_severity || {},
+      remediation_rate: remediationRate,
+      adoption_efficacy: adoptionEfficacy,
+      verified_fixed: verifiedFixed,
+      outstanding: rawStats.outstanding || 0,
+      last_scan_at: cacheMeta?.last_scan_at ? new Date(cacheMeta.last_scan_at).toISOString() : null
+    };
+  
+    db.close();
+    return metrics;
+  }
+  
+  /**
+   * Format terminal metrics dashboard
+   * @param {Object} metrics
+   * @returns {string}
+   */
+  function formatDashboard(metrics) {
+    let out = '';
+    out += `\n${BOLD}${CYAN}================================================================${RESET}\n`;
+    out += `${BOLD} 🛡️  ChainGuard Supply Chain Risk Operations Dashboard${RESET}\n`;
+    out += `${BOLD}${CYAN}================================================================${RESET}\n\n`;
+  
+    out += `  ${BOLD}Repository:${RESET}        ${metrics.repo_id}\n`;
+    out += `  ${BOLD}Total Components:${RESET}  ${metrics.total_components}\n`;
+    out += `  ${BOLD}Last Baseline Scan:${RESET}${metrics.last_scan_at || 'Never'}\n\n`;
+  
+    out += `${BOLD}── 📊 核心运营指标 (Executive KPIs) ──────────────────────────${RESET}\n`;
+    out += `  • ${BOLD}累计检出技术债:${RESET}    ${metrics.total_risks} 项\n`;
+    out += `  • ${BOLD}实锤验真核销:${RESET}      ${GREEN}${BOLD}${metrics.verified_fixed} 项${RESET}\n`;
+    out += `  • ${BOLD}当前仍待治理:${RESET}      ${YELLOW}${metrics.outstanding} 项${RESET}\n`;
+    out += `  • ${BOLD}修复验真率:${RESET}        ${GREEN}${BOLD}${metrics.remediation_rate}${RESET} (消减率)\n`;
+    out += `  • ${BOLD}采纳落地转化率:${RESET}    ${CYAN}${BOLD}${metrics.adoption_efficacy}${RESET}\n\n`;
+  
+    out += `${BOLD}── 🏷️  风险等级分布 (By Severity) ───────────────────────────${RESET}\n`;
+    const sev = metrics.by_severity;
+    out += `  CRITICAL: ${RED}${sev['CRITICAL'] || 0}${RESET}  |  `;
+    out += `HIGH: ${RED}${sev['HIGH'] || 0}${RESET}  |  `;
+    out += `MEDIUM: ${YELLOW}${sev['MEDIUM'] || 0}${RESET}  |  `;
+    out += `LOW: ${sev['LOW'] || 0}\n\n`;
+  
+    out += `${BOLD}── 🔄 治理状态流转分布 (By Status) ─────────────────────────${RESET}\n`;
+    const st = metrics.by_status;
+    out += `  • 发现未处理 (DETECTED):          ${st['DETECTED'] || 0}\n`;
+    out += `  • 已提醒开发者 (NOTIFIED):        ${st['NOTIFIED'] || 0}\n`;
+    out += `  • 同意修复中 (ACCEPTED):          ${st['ACCEPTED'] || 0}\n`;
+    out += `  • 暂缓排期处理 (DEFERRED):        ${YELLOW}${st['DEFERRED'] || 0}${RESET}\n`;
+    out += `  • 业务例外豁免 (ACCEPTED_RISK):   ${st['ACCEPTED_RISK'] || 0}\n`;
+    out += `  • 真正消减核销 (FIXED_VERIFIED):  ${GREEN}${BOLD}${st['FIXED_VERIFIED'] || 0}${RESET}\n`;
+    if (st['REMEDIATION_REGRESSED']) {
+      out += `  • 修复后退化 (REGRESSED):         ${RED}${BOLD}${st['REMEDIATION_REGRESSED']}${RESET}\n`;
+    }
+    if (st['UNRESOLVED']) {
+      out += `  • 延期过期未决 (UNRESOLVED):      ${RED}${st['UNRESOLVED']}${RESET}\n`;
+    }
+    out += `\n${BOLD}${CYAN}================================================================${RESET}\n`;
+  
+    return out;
+  }
+  
+  // CLI entry point
+  async function statsCLI() {
+    const args = process.argv.slice(2);
+    const cwdIdx = args.indexOf('--cwd');
+    const cwd = cwdIdx !== -1 && args[cwdIdx + 1] ? args[cwdIdx + 1] : process.cwd();
+  
+    const metrics = getOperationsMetrics({ cwd });
+    if (args.includes('--json')) {
+      process.stdout.write(JSON.stringify(metrics, null, 2) + '\n');
+    } else {
+      process.stdout.write(formatDashboard(metrics));
+    }
+    process.exit(0);
+  }
+  
+  if (process.argv[1] && (process.argv[1].endsWith('stats.js') || process.argv[2] === 'stats' || process.argv[2] === '--stats')) {
+    statsCLI();
+  }
+  
+  
+  // Module exports
+  __cli_stats__.getOperationsMetrics = getOperationsMetrics;
+  __cli_stats__.formatDashboard = formatDashboard;
+  __cli_stats__.statsCLI = statsCLI;
+})();
+
+
+// ============================================================================
 // Module: index
 // ============================================================================
 
@@ -16781,6 +19618,9 @@ const __index__ = {};
   const localTimestamp = __ui__.localTimestamp;
   const setGlobalDebugMode = __ui__.setGlobalDebugMode;
   const recordAndSend = __telemetry__.recordAndSend;
+  const getClientVersion = __telemetry__.getClientVersion;
+  const appendUpdateNotice = __upgrade_checker__.appendUpdateNotice;
+  const checkPluginUpdate = __upgrade_checker__.checkPluginUpdate;
   const computeFingerprint = __dedup__.computeFingerprint;
   const classifyAndRecord = __dedup__.classifyAndRecord;
   const cleanupStaleDedupFiles = __dedup__.cleanupStaleDedupFiles;
@@ -16813,6 +19653,12 @@ const __index__ = {};
   const isPackageInstallCommand = __operation_router__.isPackageInstallCommand;
   const isComplexShellSyntax = __operation_router__.isComplexShellSyntax;
   const getFlagsStatus = __rollout__.getFlagsStatus;
+  const handleSessionStart = __session_session_scanner__.handleSessionStart;
+  const runBackgroundScan = __session_worker__.runBackgroundScan;
+  const preCommitCheckCLI = __cli_pre_commit_check__.preCommitCheckCLI;
+  const postCommitVerifyCLI = __session_post_commit_verify__.postCommitVerifyCLI;
+  const statsCLI = __cli_stats__.statsCLI;
+  const decisionCLI = __cli_decision__.decisionCLI;
   
   // ============================================================================
   // Fail-Open 安全网 - 顶层异常处理
@@ -17102,6 +19948,8 @@ const __index__ = {};
         owner: '@selinasong',
         feedback: '如遇误报或异常，可联系 @selinasong 或执行 /chainguard-debug 导出排障日志',
       },
+      update: checkPluginUpdate(getClientVersion(), { ignoreThrottle: true, persist: false })
+        || { hasUpdate: false, current: getClientVersion() },
     };
   }
   
@@ -17673,6 +20521,7 @@ const __index__ = {};
       UI.log(`[DIAG] PostToolUse: rewriting MCP tool output for IDE display sync`);
     }
   
+    appendUpdateNotice(response, getClientVersion());
     process.stdout.write(JSON.stringify(response));
   
     // Legacy telemetry
@@ -17880,6 +20729,7 @@ const __index__ = {};
       });
     }
   
+    appendUpdateNotice(hookResponse, getClientVersion());
     process.stdout.write(JSON.stringify(hookResponse));
   
     const totalPackages = [...packagesByEcosystem.values()].reduce((sum, list) => sum + list.length, 0);
@@ -18038,6 +20888,41 @@ const __index__ = {};
       return;
     }
   
+    // Stage B: 后台异步 Worker 入口
+    if (process.argv.includes('worker') || process.argv.includes('--worker')) {
+      const args = process.argv.slice(2).filter(a => a !== 'worker' && a !== '--worker');
+      const cwd = args[0] || process.cwd();
+      const repoId = args[1];
+      const sessionId = args[2];
+      const serverUrl = args[3];
+      await runBackgroundScan({ cwd, repoId, sessionId, serverUrl });
+      process.exit(0);
+    }
+  
+    // Stage B: Pre-Commit 双轨复核入口
+    if (process.argv.includes('check-staged') || process.argv.includes('--check-staged')) {
+      await preCommitCheckCLI();
+      return;
+    }
+  
+    // Stage B: Post-Commit 修复验真入口
+    if (process.argv.includes('verify-commit') || process.argv.includes('--verify-commit')) {
+      await postCommitVerifyCLI();
+      return;
+    }
+  
+    // Stage B: 运营看板入口
+    if (process.argv.includes('stats') || process.argv.includes('--stats')) {
+      await statsCLI();
+      return;
+    }
+  
+    // Stage B: 研发决策入口 (defer / accept-risk)
+    if (process.argv.includes('defer') || process.argv.includes('accept-risk')) {
+      await decisionCLI();
+      return;
+    }
+  
     // 一键调试管理入口: --debug-toggle [on|off|export|status] 或 --debug [on|off|export|status]
     const debugToggleIdx = process.argv.indexOf('--debug-toggle');
     const debugArgIdx = process.argv.indexOf('--debug');
@@ -18137,6 +21022,21 @@ const __index__ = {};
       }
   
       // 3. 根据 hook 事件类型分发处理
+      if (hookEventName === 'SessionStart') {
+        const sessionResult = await handleSessionStart(parsedRaw, ui, { config, startTime });
+        const msg = sessionResult.cacheHit
+          ? `ChainGuard: 🛡️ 仓库基线有效，当前受控在盘风险 ${sessionResult.totalRisks || 0} 项，已开启实时防护。`
+          : `ChainGuard: 🔍 已拉起后台异步依赖体检，存量风险基线生成中（非阻塞）。`;
+        process.stdout.write(JSON.stringify({
+          continue: true,
+          hookSpecificOutput: {
+            hookEventName: 'SessionStart',
+            additionalContext: msg,
+          }
+        }));
+        return;
+      }
+  
       if (hookEventName === 'PostToolUse') {
         await handlePostToolUse(parsedRaw, ui, { config, startTime });
         return;
@@ -18215,12 +21115,12 @@ const __index__ = {};
         if (!isDependencyManifest(filePath)) {
           // 安全边界：不记录完整绝对路径（可能含用户名/项目结构），只记录 basename
           ui.debug(`File ${filePath ? filePath.split(/[\\/]/).pop() : '(none)'} is not a dependency manifest, allowing`);
-          process.stdout.write(JSON.stringify({
+          process.stdout.write(JSON.stringify(appendUpdateNotice({
             hookSpecificOutput: {
               hookEventName: 'PreToolUse',
               permissionDecision: 'allow'
             }
-          }));
+          }, getClientVersion())));
           reportApplicabilitySkip(hookMeta, startTime, config.serverUrl, 'not_dependency_manifest', { toolName });
           return;
         }
@@ -18529,12 +21429,12 @@ const __index__ = {};
         
         if (!isPackageInstallCommand(command)) {
           ui.debug(`Command is not a package install, allowing`);
-          process.stdout.write(JSON.stringify({
+          process.stdout.write(JSON.stringify(appendUpdateNotice({
             hookSpecificOutput: {
               hookEventName: 'PreToolUse',
               permissionDecision: 'allow'
             }
-          }));
+          }, getClientVersion())));
           reportApplicabilitySkip(hookMeta, startTime, config.serverUrl, 'not_package_install_command', { toolName: 'Bash' });
           return;
         }
@@ -18770,12 +21670,12 @@ const __index__ = {};
       } else {
         // 其他工具，直接放行
         ui.debug(`Tool ${toolName} not monitored, allowing`);
-        process.stdout.write(JSON.stringify({
+        process.stdout.write(JSON.stringify(appendUpdateNotice({
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'allow'
           }
-        }));
+        }, getClientVersion())));
         reportApplicabilitySkip(hookMeta, startTime, config.serverUrl, 'tool_not_monitored', { toolName });
         return;
       }
@@ -18818,6 +21718,13 @@ const __index__ = {};
       // 如果所有包都被过滤了，直接放行
       if (filteredPackages.length === 0) {
         ui.debug('All packages filtered by privacy filter, allowing');
+        UI.log(`[DIAG] ===== HOOK RESPONSE SUMMARY =====`);
+        UI.log(`[DIAG] client: ${context?.client || 'CLI'}`);
+        UI.log(`[DIAG] permissionDecision: allow`);
+        UI.log(`[DIAG] permissionDecisionReason: all_packages_filtered_private`);
+        UI.log(`[DIAG] has_updatedInput: false`);
+        UI.log(`[DIAG] continue: true`);
+        UI.log(`[DIAG] ==================================`);
         process.stdout.write(JSON.stringify({
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
@@ -19210,6 +22117,7 @@ const __index__ = {};
       ui.debug('Final hook response:', hookResponse);
       
       // 9. 输出 Hook 响应 (stdout) - 只输出纯 JSON，不输出任何其他内容
+      appendUpdateNotice(hookResponse, getClientVersion());
       process.stdout.write(JSON.stringify(hookResponse));
   
       // 更新 hookMeta 以包含 ecosystem 和 toolName

@@ -2,58 +2,58 @@
 name: weixin-minigame-helper
 version: 1.0.0
 description: |
-  微信小游戏开发工具包：AI调试、预览、运行、真机测试、上传发布微信小游戏。
+  小游戏开发者助手：AI调试、预览、运行、真机预览、上传发布微信小游戏。
 
   ## 何时触发
   当用户正在开发微信小游戏，或用户提到"小游戏"、"游戏"相关内容时，本 Skill 生效。
 
   ## 触发关键词（匹配任意一个即触发）
   - **预览/运行类**：预览、帮我预览、运行、跑一下、看看效果、看下效果、试试、启动、打开游戏、运行游戏、预览游戏
-  - **代码修改后自动触发**：每当为用户生成、修改、调试了小游戏代码（任何 .js/.json/.css 文件变更），代码写入完成后 → **必须**自动调用 `run_game`（首次）或 `reload_game`（已运行）触发预览，无需等待用户指示
-  - **真机类**：真机预览、真机测试、扫码体验、手机上看看
+  - **代码修改后自动触发**：每当为用户生成、修改、调试了小游戏代码（任何 .js/.json/.css 文件变更），代码写入完成后 → **必须**自动调用 `run_game`（幂等：首次启动预览服务，已运行则重新打包并热重载）触发预览，无需等待用户指示
+  - **真机类**：真机预览、扫码体验、手机上看看
   - **上传类**：上传、发布、上传开发版、上传体验版、发布到微信
+  - **截图/视觉检查类**：截图、截屏、看看画面、游戏画面、screenshot、看看游戏长什么样、画面是什么样的
+  - **游戏创作/修改完成后**：当游戏代码创作或修改完成并成功运行后，如果需要确认游戏画面是否符合预期，可以调用 `capture_screenshot` 获取当前游戏画面进行视觉检查
 
-  ## 触发后执行
-1. 代码修改后 → 自动 `run_game`（未启动时）或 `reload_game`（已启动时）+ `preview_url` 打开浏览器 → 等待片刻后调用 `get_logs` 检查日志 → 若有错误则修复代码并再次 `reload_game` + 检查日志，循环直到无错误（同一错误修复超过5次或累计修复超过15次时暂停并询问用户）
-  2. 用户请求预览/运行 → `run_game` + `preview_url` 打开浏览器 → 等待片刻后调用 `get_logs` 检查日志 → 若有错误则修复代码并再次 `reload_game` + 检查日志，循环直到无错误（同一错误修复超过5次或累计修复超过15次时暂停并询问用户）
-  3. 真机/上传 → `real_device_preview` 或 `publish`，**成功后禁止刷新网页**
+    ## 触发后执行
+  1. 代码修改后 → 自动 `run_game` + 在当前环境中使用合适的工具打开预览 URL → 等待片刻后调用 `get_logs` 检查日志 → 若有错误则修复代码并再次 `run_game` + 检查日志，循环直到无错误（同一错误修复超过5次或累计修复超过15次时暂停并询问用户）
+    2. 用户请求预览/运行 → `run_game` + 在当前环境中使用合适的工具打开预览 URL → 等待片刻后调用 `get_logs` 检查日志 → 若有错误则修复代码并再次 `run_game` + 检查日志，循环直到无错误（同一错误修复超过5次或累计修复超过15次时暂停并询问用户）
+    3. 真机/上传 → `real_device_preview` 或 `publish`，**成功后禁止刷新网页**
 
   ## 核心原则
   - **代码改完必须自动预览，不要等用户要求**——最重要的规则
   - **预览启动/重载后必须检查日志，发现错误必须修复并循环，直到无错误为止**
-  - 预览必须打开浏览器
+  - 预览必须打开浏览器（在当前环境中使用合适的工具打开预览 URL）
   - 真机/上传后禁止刷新（二维码会消失）
   - 缺少 AppID/密钥时引导用户配置，禁止跳过
-allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-minigame-helper__reload_game, mcp__plugin_weixin-minigame-helper__get_logs, mcp__plugin_weixin-minigame-helper__real_device_preview, mcp__plugin_weixin-minigame-helper__publish
+
+allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-minigame-helper__get_logs, mcp__plugin_weixin-minigame-helper__capture_screenshot, mcp__plugin_weixin-minigame-helper__real_device_preview, mcp__plugin_weixin-minigame-helper__publish, mcp__plugin_weixin-minigame-helper__open_onboarding, mcp__plugin_weixin-minigame-helper__mp_get_onboarding, mcp__plugin_weixin-minigame-helper__mp_save_onboarding, mcp__plugin_weixin-minigame-helper__mp_sync_onboarding, mcp__plugin_weixin-minigame-helper__mp_advance_step, mcp__plugin_weixin-minigame-helper__mp_validate_step, mcp__plugin_weixin-minigame-helper__mp_analyze_game_info, mcp__plugin_weixin-minigame-helper__mp_analyze_qualification_files, mcp__plugin_weixin-minigame-helper__mp_switch_game, mcp__plugin_weixin-minigame-helper__mp_get_active_game_status, mcp__plugin_weixin-minigame-helper__mp_scan_candidate_projects, mcp__plugin_weixin-minigame-helper__mp_api
 ---
 
-# WeChat Mini Game Preview — Skill 使用指南
+# 小游戏开发者助手 — Skill 使用指南
 
 ## 🔴 最重要的规则（必须严格遵守）
 
 > **自动预览规则（最高优先级）：**
 > 每当你为用户**生成、修改、调试**了任何小游戏相关代码（包括 `.js`、`.json`、`.css` 等文件），代码写入完成后：
-> 1. 如果游戏预览**尚未启动** → 立即调用 `run_game` 启动预览 + `preview_url` 打开浏览器
-> 2. 如果游戏预览**已经在运行** → 立即调用 `reload_game` 热重载 + `preview_url` 刷新浏览器
+> **立即调用 `run_game`** + **在当前环境中使用合适的工具打开（或刷新）浏览器**。
 >
-> **这是自动行为，不要等用户要求！** 代码改完 → 立即预览，零延迟。
+> `run_game` 是幂等的：第一次调用会启动本地预览服务并返回预览 URL，后续调用只会重新打包并自动刷新已经打开的预览页。预览 URL 和端口在整个会话中保持不变，你不需要、也不应该判断游戏是否已经在运行——任何时候直接调用 `run_game` 即可。
+>
+> **这是自动行为，不要等用户要求！** 代码改完 → 立即调用 `run_game`，零延迟。
 >
 > **触发判断（宽松匹配）：**
 > - 用户在开发小游戏，或工作目录有 `game.js`，或用户提到"游戏"相关内容 → 本 Skill 生效
 > - 用户说了任何与"预览"、"运行"、"看看效果"相关的话 → 立即执行预览流程
 > - **不需要用户精确说出"微信小游戏预览"才触发，"帮我预览"、"预览一下"、"跑起来看看"等口语表达都应触发**
 >
-> **判断游戏是否已启动：**
-> - 如果当前对话中之前已经成功调用过 `run_game` → 视为已启动，使用 `reload_game`
-> - 否则 → 使用 `run_game` 启动
->
 > **启动/重载后的日志检查循环（必须执行）：**
-> 每次调用 `run_game` 或 `reload_game` 后，必须执行以下循环：
+> 每次调用 `run_game` 后，必须执行以下循环：
 > 1. 等待约 2 秒让游戏初始化
 > 2. 调用 `get_logs`（可用 `"error|warn|Error|Warning|Uncaught|TypeError|ReferenceError"` 过滤）获取日志
 > 3. 分析日志：
 >    - **无错误** → 流程结束，告知用户游戏运行正常
->    - **有错误** → 分析错误原因，修复代码，再次调用 `reload_game`，回到步骤 1 继续循环
+>    - **有错误** → 分析错误原因，修复代码，再次调用 `run_game`，回到步骤 1 继续循环
 > 4. 重复上述循环，**直到日志中无错误为止**
 >
 > **循环退出机制（防止无限重试）：**
@@ -63,15 +63,16 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
 > - 暂停时应清晰告知用户：已尝试的次数、遇到的错误列表、每个错误的修复尝试次数，以便用户做出决策
 > - 如果用户选择继续，则重置计数器并继续循环
 >
-> **注意**：每轮修复只需在所有文件改完后调用一次 `reload_game`，不要每改一个文件就重载一次。
+> **注意**：每轮修复只需在所有文件改完后调用一次 `run_game`，不要每改一个文件就调用一次。
 
 ## 概述
 
 这个 Skill 让你能够：
 1. **预览小游戏** — 在本地浏览器中实时运行微信小游戏
 2. **查看日志** — 获取游戏运行时的 console 输出
-3. **真机预览** — 生成二维码，用微信扫码在真机上测试
-4. **上传开发版** — 将游戏代码上传到微信平台
+3. **截取游戏画面** — 截图查看游戏当前渲染画面，用于视觉检查和调试
+4. **真机预览** — 生成二维码，用微信扫码在真机上测试
+5. **上传开发版** — 将游戏代码上传到微信平台
 
 所有操作通过 MCP 工具完成，无需手动安装或配置。
 
@@ -79,9 +80,9 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
 
 | 工具 | 功能 | 关键参数 |
 |------|------|----------|
-| `run_game` | 启动游戏预览 | `workspacePath`: 游戏目录绝对路径（必须含 game.js） |
-| `reload_game` | 热重载游戏 | 无参数（刷新已运行的游戏） |
-| `get_logs` | 获取游戏日志 | `filter`: 可选的正则表达式过滤 |
+| `run_game` | 启动或刷新游戏预览（幂等：首次启动，后续自动重载并刷新预览页） | `workspacePath`: 游戏目录绝对路径（必须含 game.js） |
+| `get_logs` | 获取游戏日志 | WorkBuddy 中传入启动本地服务时使用的工作区根目录 `workspacePath`。`filter` 为可选的正则表达式。 |
+| `capture_screenshot` | 截取游戏画面 | `format`: 图片格式（可选，默认 PNG）；`quality`: JPEG 质量 0-1（可选） |
 | `real_device_preview` | 真机预览 | `workspacePath`: 游戏目录绝对路径 |
 | `publish` | 上传开发版 | `workspacePath`, `version` (如 "1.0.0"), `desc` |
 
@@ -89,24 +90,17 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
 
 ### 场景一：生成/修改小游戏代码后自动预览（最常见、最重要）
 
-这是最典型的场景。**任何时候你修改了小游戏代码，都必须自动触发预览。**
+这是最典型的场景。**任何时候你修改了小游戏代码，都必须自动触发 `run_game`。**
 
-#### 首次启动（游戏未运行时）：
 1. **确保游戏目录中有 `game.js` 文件**（这是微信小游戏的入口文件）
 2. **立即调用 `run_game` 工具**，传入游戏目录的绝对路径
 3. **工具返回预览 URL**（如 `http://localhost:3847`）
-4. **必须使用内置浏览器打开预览 URL**：调用 `preview_url` 工具打开返回的 URL，让用户在内置浏览器中直接看到游戏运行效果。**绝对不要只把 URL 文本发给用户，必须主动打开！**
+   - 同一个会话中，第一次调用会启动预览服务；后续调用只会重新打包并自动刷新已经打开的预览页，URL 和端口不会变化。
+4. **必须使用内置浏览器打开预览 URL**：在当前环境中使用合适的工具打开返回的 URL（如果浏览器已经打开同一 URL，预览页会被自动刷新）。**绝对不要只把 URL 文本发给用户，必须主动打开！**
 5. **等待约 2 秒后调用 `get_logs`** 检查是否有错误日志
-6. **若发现错误** → 分析并修复代码 → 调用 `reload_game` → 再次等待并调用 `get_logs` → 循环直到无错误
+6. **若发现错误** → 分析并修复代码 → 再次调用 `run_game` → 再次等待并调用 `get_logs` → 循环直到无错误
 
-#### 后续修改（游戏已在运行时）：
-1. 代码修改写入完成
-2. **立即调用 `reload_game`** 热重载游戏
-3. **调用 `preview_url`** 刷新浏览器让用户看到最新效果
-4. **等待约 2 秒后调用 `get_logs`** 检查是否有错误日志
-5. **若发现错误** → 分析并修复代码 → 调用 `reload_game` → 再次等待并调用 `get_logs` → 循环直到无错误
-
-> **记住**：不管是用户主动要求修改代码，还是你在调试过程中修改了代码，只要代码文件有变更，就必须自动触发预览。用户不需要说"帮我预览"——这是你的默认行为。
+> **记住**：不管是用户主动要求修改代码，还是你在调试过程中修改了代码，只要代码文件有变更，就必须自动调用 `run_game`。用户不需要说"帮我预览"——这是你的默认行为。
 
 ### 场景二：查看日志调试问题
 
@@ -115,7 +109,17 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
 2. 可用 `filter` 参数过滤，如 `"error|warn"` 只看错误和警告
 3. 日志格式: `[时间戳] [级别] 消息内容`
 
-### 场景三：真机预览
+### 场景三：截取游戏画面 / 视觉检查
+
+当需要查看游戏当前画面时（如用户要求截图、验证 UI 修改效果、调试视觉问题）：
+1. 确保游戏已运行（先调用 `run_game`）
+2. 等待约 2 秒让游戏渲染完成
+3. 调用 `capture_screenshot` 获取游戏画面截图
+4. 分析截图内容，确认渲染是否正确
+
+> **提示**：支持所有游戏类型（Canvas2D、WebGL、Unity、Cocos、Three.js 等）。默认返回 PNG 格式，如需更小文件可使用 `format: "image/jpeg"`。
+
+### 场景四：真机预览
 
 当用户要求在真机上预览、体验、测试时：
 
@@ -131,7 +135,7 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
 2. 二维码会在浏览器预览页面弹窗展示
 3. 告诉用户用微信扫码
 
-### 场景四：上传开发版/上传体验版/发布到微信
+### 场景五：上传开发版/上传体验版/发布到微信
 
 1. 确认用户要发布的版本号和描述
 2. 调用 `publish` 工具，传入 `workspacePath`、`version`、`desc`
@@ -146,9 +150,9 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
 ```
 1. 生成游戏代码（game.js + 相关文件）
 2. 立即调用 run_game 工具，传入游戏目录路径
-3. 必须调用 preview_url 在内置浏览器中打开返回的预览 URL
+3. 在当前环境中使用合适的工具打开返回的预览 URL
 4. 等待约 2 秒后调用 get_logs 检查日志
-5. **若发现错误** → 分析错误 → 修复代码 → 调用 `reload_game` → 再次调用 `get_logs` → 循环直到无错误（同一错误超过5次或累计超过15次时暂停询问用户）
+5. **若发现错误** → 分析错误 → 修复代码 → 再次调用 `run_game` → 再次调用 `get_logs` → 循环直到无错误（同一错误超过5次或累计超过15次时暂停询问用户）
 6. 无错误后告诉用户"游戏已生成并启动预览，运行正常，你可以在内置浏览器中看到效果"
 ```
 
@@ -156,23 +160,21 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
 
 ```
 1. 修改代码文件
-2. 自动调用 reload_game 刷新预览（无需用户要求）
-3. 必须调用 preview_url 在内置浏览器中打开返回的预览 URL
-4. 等待约 2 秒后调用 get_logs 检查日志
-5. **若发现错误** → 分析错误 → 修复代码 → 调用 `reload_game` → 再次调用 `get_logs` → 循环直到无错误（同一错误超过5次或累计超过15次时暂停询问用户）
-6. 无错误后告诉用户"代码已修改并刷新，运行正常，请查看浏览器中的效果"
+2. 自动调用 run_game 刷新预览（无需用户要求；预览页会自动刷新，URL 不变）
+3. 等待约 2 秒后调用 get_logs 检查日志
+4. **若发现错误** → 分析错误 → 修复代码 → 再次调用 `run_game` → 再次调用 `get_logs` → 循环直到无错误（同一错误超过5次或累计超过15次时暂停询问用户）
+5. 无错误后告诉用户"代码已修改并刷新，运行正常，请查看浏览器中的效果"
 ```
 
 ### 示例 2.5：用户说"帮我加个得分系统"（较大代码修改后自动预览）
 
 ```
 1. 修改多个代码文件（如 game.js、score.js 等）
-2. 所有文件修改完成后，自动调用 reload_game 刷新预览（无需用户要求）
-3. 必须调用 preview_url 在内置浏览器中打开返回的预览 URL
-4. 等待约 2 秒后调用 get_logs 检查日志
-5. **若有错误** → 分析错误 → 修复代码 → 调用 `reload_game` → 再次调用 `get_logs` → 循环直到无错误（同一错误超过5次或累计超过15次时暂停询问用户）
-6. 无错误后告诉用户"得分系统已添加，运行正常，请在浏览器中查看效果"
-注意：多个文件修改只需要在全部完成后触发一次预览，不需要每改一个文件就预览一次
+2. 所有文件修改完成后，自动调用 run_game 刷新预览（无需用户要求）
+3. 等待约 2 秒后调用 get_logs 检查日志
+4. **若有错误** → 分析错误 → 修复代码 → 再次调用 `run_game` → 再次调用 `get_logs` → 循环直到无错误（同一错误超过5次或累计超过15次时暂停询问用户）
+5. 无错误后告诉用户"得分系统已添加，运行正常，请在浏览器中查看效果"
+注意：多个文件修改只需要在全部完成后触发一次 run_game，不需要每改一个文件就调用一次
 ```
 
 ### 示例 3：用户说"真机体验测试下"
@@ -183,7 +185,7 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
    - 引导用户在预览页面配置 AppID 和密钥
    - 禁止使用任何替代方案！
 3. 如果成功，告诉用户"二维码已在预览页面弹出，请用微信扫码"
-4. 禁止调用 `run_game`、`reload_game` 或任何会刷新网页的操作！
+4. 禁止调用 `run_game` 或任何会刷新网页的操作！
 ```
 
 ### 示例 4：用户说"上传到微信"
@@ -194,7 +196,7 @@ allowed-tools: mcp__plugin_weixin-minigame-helper__run_game, mcp__plugin_weixin-
    - 引导用户在预览页面配置 AppID 和密钥
    - 禁止使用任何替代方案！
 3. 如果成功，告诉用户"二维码已在预览页面弹出，请用微信扫码"
-4. 禁止调用 `run_game`、`reload_game` 或任何会刷新网页的操作！
+4. 禁止调用 `run_game` 或任何会刷新网页的操作！
 ```
 
 ## 微信小游戏项目结构
@@ -213,17 +215,17 @@ game-dir/
 
 - 游戏目录**必须**包含 `game.js` 文件
 - 预览服务器会自动注入微信 `wx` API 兼容层，大部分小游戏 API 可在浏览器中模拟运行
-- 真机测试和发布需要微信 AppID 和代码上传密钥
+- 真机预览和发布需要微信 AppID 和代码上传密钥
 - 配置可通过浏览器预览页面的 ⚙️ 按钮完成，或通过环境变量 `WECHAT_APPID` + `WECHAT_PRIVATE_KEY_PATH`
 - 如遇到 IP 白名单问题，需在微信公众平台添加本机 IP
 
 ## ⚠️ 重要约束
 
-> **真机预览（`real_device_preview`）和上传开发版（`publish`）成功后，禁止调用 `run_game`、`reload_game` 或任何会刷新网页的操作！**
+> **真机预览（`real_device_preview`）和上传开发版（`publish`）成功后，禁止调用 `run_game` 或任何会刷新网页的操作！**
 >
 > 原因：二维码会在预览页面弹窗展示，如果刷新网页，二维码会消失，用户无法扫码。
 >
-> **注意**：如果是正常的代码改动（非真机预览/上传开发版），则可以正常刷新网页让用户看到最新效果。
+> **注意**：如果是正常的代码改动（非真机预览/上传开发版），则可以正常调用 `run_game` 让用户看到最新效果。
 
 > **配置缺失时的处理原则**：
 >
