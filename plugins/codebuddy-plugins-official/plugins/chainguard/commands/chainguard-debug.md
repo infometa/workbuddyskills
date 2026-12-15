@@ -12,12 +12,8 @@ User argument can be:
 
 Execute this command:
 
-```bash
-CG_SCRIPT="${CODEBUDDY_PLUGIN_ROOT:-}/dist/security-guard.cjs"
-[ -f "$CG_SCRIPT" ] || CG_SCRIPT=$(find "$HOME/.codebuddy/plugins/cache" -name "security-guard.cjs" 2>/dev/null | sort -V | tail -n 1)
-[ -f "$CG_SCRIPT" ] || CG_SCRIPT=$(find "$HOME/.codebuddy/plugins/marketplaces" -name "security-guard.cjs" 2>/dev/null | head -n 1)
-[ -f "$CG_SCRIPT" ] || CG_SCRIPT="./dist/security-guard.cjs"
-node "$CG_SCRIPT" --debug-toggle $ARGUMENTS
+```
+node ${CODEBUDDY_PLUGIN_ROOT}/dist/security-guard.cjs --debug-toggle $ARGUMENTS
 ```
 
 Show the user a clear, concise confirmation of the action performed.

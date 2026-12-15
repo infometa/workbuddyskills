@@ -39,7 +39,7 @@ if [ "$IS_MINIGAME_PROJECT" = "true" ]; then
     echo "$s"
   }
 
-  CONTEXT="检测到微信小游戏项目 (game.js: $GAME_DIR)。已自动加载小游戏开发技能。你可以使用 /weixin-minigame-helper:preview 启动预览，/weixin-minigame-helper:device-test 真机预览，/weixin-minigame-helper:publish 发布。"
+  CONTEXT="检测到微信小游戏项目 (game.js: $GAME_DIR)。已自动加载小游戏开发技能。你可以使用 /weixin-minigame-helper:preview 启动预览，/weixin-minigame-helper:device-test 真机测试，/weixin-minigame-helper:publish 发布。"
 
   cat <<EOF
 {

@@ -1,17 +1,5 @@
 {
   "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node ${CODEBUDDY_PLUGIN_ROOT}/dist/security-guard.cjs",
-            "description": "Session 启动存量风险异步扫描与基线快照",
-            "timeout": 15
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "Write|Edit|MultiEdit|Bash|REPL|Code|write_to_file|replace_in_file|execute_command",

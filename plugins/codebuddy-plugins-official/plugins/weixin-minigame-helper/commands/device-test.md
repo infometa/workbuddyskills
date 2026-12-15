@@ -1,9 +1,9 @@
 ---
-description: "在真实手机上预览微信小游戏。生成二维码，用微信扫码即可在真机上运行游戏。"
+description: "在真实手机上测试微信小游戏。生成二维码，用微信扫码即可在真机上运行游戏。"
 argument-hint: "[游戏目录路径]"
 ---
 
-# /weixin-minigame-helper:device-test — 真机预览
+# /weixin-minigame-helper:device-test — 真机测试
 
 ## 执行步骤
 

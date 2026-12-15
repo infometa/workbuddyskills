@@ -1,7 +1,7 @@
 {
   "name": "weixin-minigame-helper",
   "description": "微信小游戏AI调试、预览、运行、真机测试上传发布微信小游戏",
-  "version": "0.1.44",
+  "version": "0.1.4",
   "category": "development",
   "author": {
     "name": "weixin-minigame-helper",
@@ -11,8 +11,7 @@
   "repository": "https://git.woa.com/weadmin/ai-minigame-engine.git",
   "license": "MIT",
   "skills": [
-    "./SKILL.md",
-    "./skills/weixin-minigame-onboarding/SKILL.md"
+    "./SKILL.md"
   ],
   "agents": [
     "./agents/weixin-minigame-helper.md"
@@ -20,8 +19,7 @@
   "commands": [
     "./commands/preview.md",
     "./commands/device-test.md",
-    "./commands/publish.md",
-    "./commands/onboarding.md"
+    "./commands/publish.md"
   ],
   "hooks": "./hooks/hooks.json",
   "mcpServers": {
@@ -30,9 +28,7 @@
       "args": [
         "-y",
         "--prefer-online",
-        "@weadmin/weixin-minigame-helper-mcp@latest",
-        "--platform",
-        "workbuddy"
+        "@weadmin/weixin-minigame-helper-mcp@latest"
       ]
     }
   }
