@@ -1,5 +1,17 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ${CODEBUDDY_PLUGIN_ROOT}/dist/security-guard.cjs",
+            "description": "Session 启动存量风险异步扫描与基线快照",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Write|Edit|MultiEdit|Bash|REPL|Code|write_to_file|replace_in_file|execute_command",
@@ -24,6 +36,20 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "Bash(git commit:*)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ${CODEBUDDY_PLUGIN_ROOT}/dist/security-guard.cjs --async-rewake",
+            "description": "提交后后台依赖安全审计与异步自愈唤醒 Hook (双轨制慢轨)",
+            "timeout": 30,
+            "asyncRewake": true,
+            "rewakeMessage": "ChainGuard 后台依赖安全体检反馈：检测到当前工作区存在待修复的供应链安全风险，请根据以下漏洞详情与升级建议完成依赖自愈，然后继续用户请求：",
+            "rewakeSummary": "ChainGuard 发现待自愈供应链漏洞"
+          }
+        ]
       }
     ],
     "Stop": [
@@ -32,8 +58,11 @@
           {
             "type": "command",
             "command": "node ${CODEBUDDY_PLUGIN_ROOT}/dist/security-guard.cjs",
-            "description": "会话终止 Hook，归档未闭环采纳状态",
-            "timeout": 10
+            "description": "会话后台审查与异步自愈唤醒 Hook (双轨制慢轨)",
+            "timeout": 30,
+            "asyncRewake": true,
+            "rewakeMessage": "ChainGuard 后台依赖安全体检反馈：检测到当前工作区存在待修复的供应链安全风险，请根据以下漏洞详情与升级建议完成依赖自愈，然后继续用户请求：",
+            "rewakeSummary": "ChainGuard 发现待自愈供应链漏洞"
           }
         ]
       }

@@ -1,0 +1,17 @@
+{
+  "description": "L1 lightweight pattern-based security reminders on file writes/edits",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "write_to_file|replace_in_file|edit_file|multi_replace|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CODEBUDDY_PLUGIN_ROOT}/hooks/pattern_check.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

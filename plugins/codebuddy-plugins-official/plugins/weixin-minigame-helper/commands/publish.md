@@ -3,7 +3,7 @@ description: "将微信小游戏发布到微信平台。上传游戏代码用于
 argument-hint: "<版本号> [--desc 版本描述]"
 ---
 
-# /weixin-minigame-helper:publish — 发布小游戏
+# /weixin-minigame-helper:publish — 上传小游戏
 
 ## 执行步骤
 
@@ -39,7 +39,7 @@ argument-hint: "<版本号> [--desc 版本描述]"
 
 **成功：**
 - 告诉用户：
-  - "🎉 小游戏 v{版本号} 发布成功！"
+  - "小游戏 v{版本号} 发布成功！"
   - "新版本已上传到微信平台，请登录微信公众平台 (mp.weixin.qq.com) 提交审核。"
 
 **配置缺失：**

@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>智能安全审计报告 · {{AUDIT_ID}}</title>
+<style>
+  :root {
+    --fg: #1f2328;
+    --fg-soft: #656d76;
+    --fg-mute: #8b949e;
+    --bg: #ffffff;
+    --bg-soft: #f6f8fa;
+    --bg-hover: #eef1f4;
+    --border: #d0d7de;
+    --border-soft: #e4e8eb;
+    --code-bg: #f6f8fa;
+    --accent: #0969da;
+    --high: #d1242f;
+    --medium: #bf8700;
+    --low: #6e7781;
+    --high-bg: #ffebe9;
+    --medium-bg: #fff8c5;
+    --low-bg: #eaeef2;
+    --sidebar-w: 260px;
+    --flash: #fff5b1;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--fg); background: var(--bg);
+  }
+
+  /* ---------- 布局 ---------- */
+  .layout { display: flex; align-items: flex-start; max-width: 1280px; margin: 0 auto; }
+  .sidebar {
+    flex: 0 0 var(--sidebar-w);
+    width: var(--sidebar-w);
+    position: sticky; top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 20px 16px 20px 20px;
+    border-right: 1px solid var(--border-soft);
+    background: var(--bg);
+  }
+  .main {
+    flex: 1 1 auto; min-width: 0;
+    padding: 28px 40px 60px;
+  }
+
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .meta { color: var(--fg-soft); font-size: 13px; margin-bottom: 20px; }
+  .meta span + span::before { content: " · "; }
+
+  /* ---------- 概览 ---------- */
+  .categories { font-size: 13px; margin: 8px 0 16px; line-height: 1.7; word-break: break-word; }
+  .categories .k { color: var(--fg-soft); margin-right: 4px; }
+
+  .severity {
+    display: inline-flex; flex-wrap: wrap; gap: 28px;
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 12px 20px; margin: 8px 0 4px; background: var(--bg);
+  }
+  .severity .item { display: flex; flex-direction: column; align-items: center; min-width: 44px; }
+  .severity .num { font-size: 22px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .severity .label { color: var(--fg-soft); font-size: 12px; margin-top: 2px; }
+  .severity .item.high .num { color: var(--high); }
+  .severity .item.medium .num { color: var(--medium); }
+  .severity .item.low .num { color: var(--low); }
+
+  /* ---------- Finding 卡 ---------- */
+  .finding {
+    border: 1px solid var(--border); border-left: 4px solid var(--low);
+    border-radius: 6px; padding: 14px 18px; margin: 12px 0; background: var(--bg);
+    scroll-margin-top: 12px;
+    transition: background-color .8s ease;
+  }
+  .finding[data-severity="high"] { border-left-color: var(--high); }
+  .finding[data-severity="medium"] { border-left-color: var(--medium); }
+  .finding.flash { background: var(--flash); }
+  .finding-head {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .finding-head .id { font-weight: 600; font-size: 15px; }
+  .finding-head .loc {
+    color: var(--fg-soft); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px;
+  }
+  .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 4px;
+    font-size: 12px; line-height: 1.6; font-weight: 500;
+  }
+  .badge.high { color: var(--high); background: var(--high-bg); }
+  .badge.medium { color: var(--medium); background: var(--medium-bg); }
+  .badge.low { color: var(--low); background: var(--low-bg); }
+  .badge.cat { color: var(--fg-soft); background: var(--bg-soft); border: 1px solid var(--border); }
+  .badge.verdict { color: var(--fg-soft); background: var(--bg-soft); border: 1px dashed var(--border); }
+
+  .field { margin: 6px 0; }
+  .field > .label {
+    display: inline-block; min-width: 68px; color: var(--fg-soft); font-size: 12.5px; vertical-align: top;
+  }
+  .field ul, .field ol { margin: 4px 0 4px 20px; padding: 0; }
+  .field li { margin: 2px 0; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; color: black; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px;
+    padding: 8px 10px; margin: 4px 0; overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  .confidence { color: var(--fg-soft); font-size: 12.5px; margin-left: 4px; }
+
+  /* ---------- 侧栏组件 ---------- */
+  .sb-title { font-size: 12px; font-weight: 600; color: var(--fg-soft); text-transform: uppercase; letter-spacing: .04em; margin: 16px 0 8px; }
+  .sb-title:first-child { margin-top: 0; }
+  .sb-search {
+    width: 100%; padding: 6px 10px; font: inherit; font-size: 13px;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg);
+    outline: none;
+  }
+  .sb-search:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(9,105,218,.15); }
+  .sb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 12px; font-size: 12px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--fg-soft);
+    cursor: pointer; user-select: none;
+  }
+  .chip:hover { background: var(--bg-soft); }
+  .chip.active { background: var(--fg); color: #fff; border-color: var(--fg); }
+  .chip .cnt { font-size: 11px; color: var(--fg-mute); font-variant-numeric: tabular-nums; }
+  .chip.active .cnt { color: rgba(255,255,255,.7); }
+  .chip[data-sev="high"].active { background: var(--high); border-color: var(--high); }
+  .chip[data-sev="medium"].active { background: var(--medium); border-color: var(--medium); }
+  .chip[data-sev="low"].active { background: var(--low); border-color: var(--low); }
+
+  .sb-toc { font-size: 12.5px; }
+  .sb-toc-list { list-style: none; padding: 0; margin: 0; }
+  .sb-toc-group { margin: 4px 0 10px; }
+  .sb-toc-group .g-title { display: flex; align-items: center; gap: 6px; color: var(--fg-soft); font-weight: 600; font-size: 11.5px; margin: 4px 0; text-transform: uppercase; letter-spacing: .04em; }
+  .sb-toc-group .g-title .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .sb-toc-group .g-title .dot.high { background: var(--high); }
+  .sb-toc-group .g-title .dot.medium { background: var(--medium); }
+  .sb-toc-group .g-title .dot.low { background: var(--low); }
+  .sb-toc a {
+    display: block; padding: 3px 6px; margin: 1px 0; border-radius: 4px;
+    color: var(--fg); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sb-toc a:hover { background: var(--bg-hover); color: var(--accent); }
+  .sb-toc a .fid { font-weight: 600; font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .sb-toc a .floc { color: var(--fg-mute); font-family: ui-monospace, monospace; font-size: 11px; margin-left: 6px; }
+  .sb-toc li.hidden { display: none; }
+
+  .sb-reset {
+    display: inline-block; margin-top: 6px; padding: 3px 8px;
+    background: none; border: 1px solid var(--border); border-radius: 4px;
+    color: var(--fg-soft); font-size: 12px; cursor: pointer;
+  }
+  .sb-reset:hover { background: var(--bg-soft); }
+  .empty-hint {
+    display: none; padding: 20px; text-align: center; color: var(--fg-mute);
+    border: 1px dashed var(--border); border-radius: 6px; margin: 16px 0;
+  }
+  body.empty .empty-hint { display: block; }
+
+  /* ---------- 页尾宣传卡 ---------- */
+  .promo {
+    margin: 40px 0 0;
+    padding: 16px 20px;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 6px;
+    background: var(--bg-soft);
+  }
+  .promo-title { font-size: 14px; font-weight: 600; color: var(--fg); margin: 0 0 6px; }
+  .promo-desc { font-size: 13px; color: var(--fg-soft); line-height: 1.7; margin: 0 0 10px; }
+  .promo-link {
+    display: inline-block; font-size: 13px; color: var(--accent); text-decoration: none; font-weight: 500;
+  }
+  .promo-link:hover { text-decoration: underline; }
+
+  footer { margin-top: 24px; color: var(--fg-soft); font-size: 12px; text-align: center; }
+
+  /* ---------- 窄屏兜底：侧栏折叠为顶部 details ---------- */
+  @media (max-width: 900px) {
+    .layout { flex-direction: column; }
+    .sidebar { position: static; width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--border-soft); padding: 12px 20px; }
+    .main { padding: 20px; width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    {{SIDEBAR}}
+  </aside>
+  <main class="main">
+    <h1>智能安全审计报告</h1>
+    <div class="meta">
+      <span>Audit ID: <code>{{AUDIT_ID}}</code></span>
+      <span>生成时间: {{GENERATED_AT}}</span>
+      <span>TCA</span>
+    </div>
+
+    {{BODY}}
+
+    <div class="empty-hint">当前过滤条件下没有匹配的问题。<button type="button" class="sb-reset" onclick="window.__resetFilters&&window.__resetFilters()">清除过滤</button></div>
+
+    <aside class="promo" aria-label="TCA(腾讯云代码分析) 推荐">
+      <div class="promo-title">想要更深入的代码安全分析？</div>
+      <p class="promo-desc">本报告来自 TCA(腾讯云代码分析) 插件本地快速分析，覆盖常见安全漏洞类别。如需对代码库进行更全面、更专业的深度安全分析，推荐使用 TCA(腾讯云代码分析) —— 提供更广的漏洞覆盖、更精准的风险研判，并支持团队协作与审计流程管理。</p>
+      <a class="promo-link" href="{{PROMO_LINK}}" target="_blank" rel="noopener noreferrer">→ 前往 TCA(腾讯云代码分析)</a>
+    </aside>
+
+    <footer>Generated by TCA</footer>
+  </main>
+</div>
+
+<script>
+(function() {
+  var $  = function(sel, root) { return (root || document).querySelector(sel); };
+  var $$ = function(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  var findings = $$('.finding');
+  var tocItems = $$('.sb-toc li[data-fid]');
+  var searchInput = $('#sb-search');
+  var sevChips = $$('.chip[data-sev]');
+  var catChips = $$('.chip[data-cat]');
+  var resetBtn  = $('#sb-reset');
+
+  var state = {
+    q: '',
+    sev: new Set(),   // 空 = 全部
+    cat: new Set(),   // 空 = 全部
+  };
+
+  function chipToggle(chip, set, key) {
+    var v = chip.getAttribute(key);
+    if (set.has(v)) { set.delete(v); chip.classList.remove('active'); }
+    else { set.add(v); chip.classList.add('active'); }
+    apply();
+  }
+
+  sevChips.forEach(function(c) { c.addEventListener('click', function() { chipToggle(c, state.sev, 'data-sev'); }); });
+  catChips.forEach(function(c) { c.addEventListener('click', function() { chipToggle(c, state.cat, 'data-cat'); }); });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', function() {
+      state.q = searchInput.value.trim().toLowerCase();
+      apply();
+    });
+  }
+
+  function match(f) {
+    if (state.sev.size && !state.sev.has(f.getAttribute('data-severity'))) return false;
+    if (state.cat.size) {
+      var fc = f.getAttribute('data-category') || '';
+      // state.cat 中每一项是 chip 的 data-cat（空格分隔的原始 tag 集合），
+      // finding 的 data-category 属于任一激活 chip 的 tag 集合即视为命中。
+      var hit = false;
+      state.cat.forEach(function(v) {
+        if (hit) return;
+        var tokens = v.split(/\s+/);
+        for (var i = 0; i < tokens.length; i++) {
+          if (tokens[i] === fc) { hit = true; break; }
+        }
+      });
+      if (!hit) return false;
+    }
+    if (state.q) {
+      var hay = (f.getAttribute('data-search') || '').toLowerCase();
+      if (hay.indexOf(state.q) === -1) return false;
+    }
+    return true;
+  }
+
+  function apply() {
+    var visIds = {};
+    var anyVisible = false;
+    findings.forEach(function(f) {
+      var ok = match(f);
+      f.style.display = ok ? '' : 'none';
+      if (ok) { visIds[f.id] = true; anyVisible = true; }
+    });
+    tocItems.forEach(function(li) {
+      var fid = li.getAttribute('data-fid');
+      li.classList.toggle('hidden', !visIds[fid]);
+    });
+    // 目录分组的组标题：组内全部隐藏则隐藏组
+    $$('.sb-toc-group').forEach(function(g) {
+      var vis = $$('li[data-fid]', g).some(function(li) { return !li.classList.contains('hidden'); });
+      g.style.display = vis ? '' : 'none';
+    });
+    document.body.classList.toggle('empty', !anyVisible);
+  }
+
+  // 目录点击 → 平滑滚动 + 短暂 flash
+  tocItems.forEach(function(li) {
+    var a = $('a', li);
+    if (!a) return;
+    a.addEventListener('click', function(e) {
+      e.preventDefault();
+      var fid = li.getAttribute('data-fid');
+      var el = document.getElementById(fid);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.classList.remove('flash');
+      // 触发重排 → 再加类，动画才生效
+      void el.offsetWidth;
+      el.classList.add('flash');
+      setTimeout(function() { el.classList.remove('flash'); }, 1500);
+    });
+  });
+
+  function reset() {
+    state.q = '';
+    state.sev.clear();
+    state.cat.clear();
+    if (searchInput) searchInput.value = '';
+    sevChips.forEach(function(c) { c.classList.remove('active'); });
+    catChips.forEach(function(c) { c.classList.remove('active'); });
+    apply();
+  }
+  window.__resetFilters = reset;
+  if (resetBtn) resetBtn.addEventListener('click', reset);
+})();
+</script>
+
+</body>
+</html>

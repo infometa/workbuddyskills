@@ -4,9 +4,9 @@
 
 **前置条件 = 无**：一般不需额外密钥或登录即可阅读/使用说明；调用外部服务时平台侧仍可能有限制。
 
-- 技能包：**295** · 连接器：**632** · 专家：**429** · 官方插件：**60** · 团队插件：**30**
+- 技能包：**295** · 连接器：**632** · 专家：**429** · 官方插件：**61** · 团队插件：**30**
 
-> 清单自动同步自 WorkBuddy 公开市场；最近同步：2026-12-16
+> 清单自动同步自 WorkBuddy 公开市场；最近同步：2026-12-17
 
 ---
 ## 目录
@@ -1508,7 +1508,7 @@
 
 ## 4. 插件市场 `plugins/`
 
-- 官方插件 `plugins/codebuddy-plugins-official/plugins/`：**60**
+- 官方插件 `plugins/codebuddy-plugins-official/plugins/`：**61**
 - 团队插件 `plugins/cb_teams_marketplace/plugins/`：**30**
 
 ### 官方插件
@@ -1569,11 +1569,12 @@
 | [`skills-security-check`](./plugins/codebuddy-plugins-official/plugins/skills-security-check/) | 腾讯云鼎实验室出品，Skill安全审查工具。本skill用于对用户指定的skill.md文件、及其配套的文档、程序、脚本等做安全审查，确保引用安全 |
 | [`supabase`](./plugins/codebuddy-plugins-official/plugins/supabase/) | Supabase MCP 集成，用于数据库操作、身份验证、存储和实时订阅。管理您的 Supabase 项目，运行 SQL 查询，并直接与后端交互。 |
 | [`swift-lsp`](./plugins/codebuddy-plugins-official/plugins/swift-lsp/) | Swift Language Server (SourceKit-LSP)，为 CodeBuddy 提供 Swift 项目的代码智能功能。 |
+| [`tca`](./plugins/codebuddy-plugins-official/plugins/tca/) | TCA Agent 是 CodeBuddy IDE 插件，**一份插件同时支持两种版本**，按配置切换： |
 | [`testbuddy`](./plugins/codebuddy-plugins-official/plugins/testbuddy/) | 文本测试用例生成插件。主要用于文本测试用例生成、文本测试用例框架生成、脑图用例生成、召回、需求分析等文本测试用例生成 |
 | [`tmap-lbs-plugin`](./plugins/codebuddy-plugins-official/plugins/tmap-lbs-plugin/) | 腾讯地图位置服务开发插件，提供 JavaScript GL 地图开发指南和 Web 服务 API（POI搜索、路径规划、旅游规划、轨迹可视化等）能力。 |
 | [`typescript-lsp`](./plugins/codebuddy-plugins-official/plugins/typescript-lsp/) | TypeScript/JavaScript Language Server，为 CodeBuddy 提供跳转定义、查找引用、错误检查等代码智能功能。 |
 | [`web-artifacts-builder`](./plugins/codebuddy-plugins-official/plugins/web-artifacts-builder/) | 使用现代前端技术（React、Tailwind CSS、shadcn/ui）创建复杂多组件 HTML 工件的工具套件。适用于需要状态管理、路由或 shadcn/ui 组件的复杂工… |
-| [`weixin-minigame-helper`](./plugins/codebuddy-plugins-official/plugins/weixin-minigame-helper/) | 微信小游戏 AI 开发助手 —— 预览、调试、真机测试、发布一站式解决。 |
+| [`weixin-minigame-helper`](./plugins/codebuddy-plugins-official/plugins/weixin-minigame-helper/) | 小游戏开发者助手 —— 预览、调试、真机预览、发布一站式解决。 |
 | [`xlsx`](./plugins/codebuddy-plugins-official/plugins/xlsx/) | 全面的电子表格创建、编辑和分析工具，支持公式、格式化、数据分析和可视化。适用于 .xlsx、.xlsm、.csv、.tsv 等表格文件的处理 |
 
 ### 团队插件
